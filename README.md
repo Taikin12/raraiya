@@ -65,6 +65,31 @@ mi verify                 # reject implausible values
 mi collect                # build the index
 ```
 
+## What it looks like
+
+```console
+$ mi status
+her  (/home/naoko/HER)
+  stages: dft, place, screen, surfaces
+  records: 228  metrics: 31  executions: 47
+
+$ mi plan screen
+ok surfaces        0.5 min  軽量（推定 0 分）
+     $ micromamba run -n mlp python scripts/build_surfaces.py --facets 111
+ok place           0.5 min  軽量（推定 0 分）
+     $ micromamba run -n mlp python scripts/place_h.py
+ok screen         13.0 min  軽量（推定 13 分）
+     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
+total ≈ 14 min
+
+$ mi plan dft --items 4
+NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
+     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'bash scripts/run_dft.sh "…"'
+```
+
+The `NO` is the whole design: the agent cannot run 240 minutes of DFT because
+it decided to. A human approves that exact configuration first.
+
 ## The record
 
 ```json

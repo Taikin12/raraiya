@@ -77,6 +77,15 @@ class Plugin:
             self.better.get(metric, "abs"), "絶対値が最小"
         )
 
+    def cross_check(self, rows_by_metric: dict[str, list[dict]]) -> list[str]:
+        """Observations that need more than one metric to see.
+
+        A single record can pass every per-record check while the set of records
+        is telling you something (e.g. the best H binder is the worst OH binder,
+        which is exactly the alkaline-HER tension). Return human-readable notes.
+        """
+        return []
+
 
 _CACHE: dict[str, Plugin] = {}
 

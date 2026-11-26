@@ -129,6 +129,16 @@ def cmd_verify(args) -> int:
             warnings.extend(plugin.validate(record))
         except RecordError as exc:
             errors.append({"path": str(path), "error": str(exc)})
+    by_metric: dict[str, list[dict]] = {}
+    db = None
+    try:
+        db = _db(project)
+        for name in {m.name for _p, rec in found for m in rec.metrics}:
+            by_metric[name] = registry.series(db, name, project.name)
+    finally:
+        if db is not None:
+            db.close()
+    warnings.extend(plugin.cross_check(by_metric))
     payload = {"project": project.name, "checked": len(found), "errors": errors, "warnings": warnings}
     def pretty(p):
         print(f"checked {p['checked']} records")

@@ -173,8 +173,10 @@ def test_her_split(project):
         env={"host": "test"}, argv=[], native_paths=[],
     )
     records = plugin.split(ctx)
-    assert len(records) == 5
-    by_surface = {r.params["surface"]: r for r in records}
+    h = [r for r in records if r.params["adsorbate"] == "H"]
+    oh = [r for r in records if r.params["adsorbate"] == "OH"]
+    assert len(h) == 5 and len(oh) == 4
+    by_surface = {r.params["surface"]: r for r in h}
     nimo = by_surface["NiMo25_111"]
     assert nimo.params["at_frac"] == {"Ni": 0.75, "Mo": 0.25}
     names = {m.name for m in nimo.metrics}
@@ -215,9 +217,10 @@ def test_collect_and_query(project, tmp_path):
     db = registry.connect(tmp_path / "index.sqlite")
     plugin = load_plugin("her")
     result = registry.collect(project.root, project.result_dir, db)
-    assert result["records"] == 5
+    assert result["records"] == 9
     rows = registry.series(db, "dG_H", "her")
     assert len(rows) == 5
+    assert len(registry.series(db, "dG_OH", "her")) == 4
     assert all("value" in r for r in rows)
 
 
@@ -270,7 +273,7 @@ def test_cli_json_end_to_end(project, tmp_path, capsys):
     rc = cli.main(["-C", str(project.root), "--json", "ingest", "screen"])
     assert rc == 0
     payload = _json.loads(capsys.readouterr().out)
-    assert payload["imported"] == 5
+    assert payload["imported"] == 9
 
     rc = cli.main(["-C", str(project.root), "--json", "records", "--metric", "dG_H"])
     assert rc == 0
@@ -297,3 +300,31 @@ def test_cli_plan_reports_cost(project, capsys):
     names = [s["stage"] for s in steps]
     assert names == ["surfaces", "place", "screen"]
     assert all("argv" in s and "allowed" in s for s in steps)
+
+
+# ---------------------------------------------------------------- cross checks
+
+def test_cross_check_flags_h_oh_tension(project):
+    plugin = load_plugin("her")
+    rows = {
+        "dG_H": [
+            {"record": "a", "params": {"surface": "Pt_111"}, "value": -0.09},
+            {"record": "b", "params": {"surface": "Ni_111"}, "value": -0.28},
+        ],
+        "dG_OH": [
+            {"record": "a", "params": {"surface": "Pt_111"}, "value": 1.05},
+            {"record": "b", "params": {"surface": "Ni_111"}, "value": 0.06},
+        ],
+    }
+    notes = plugin.cross_check(rows)
+    assert any("一致しない" in n for n in notes)
+    assert any("OH 吸着が最も弱い" in n for n in notes)
+
+
+def test_cross_check_silent_when_agree(project):
+    plugin = load_plugin("her")
+    rows = {
+        "dG_H": [{"record": "a", "params": {"surface": "Ni_111"}, "value": -0.28}],
+        "dG_OH": [{"record": "a", "params": {"surface": "Ni_111"}, "value": 0.06}],
+    }
+    assert plugin.cross_check(rows) == []

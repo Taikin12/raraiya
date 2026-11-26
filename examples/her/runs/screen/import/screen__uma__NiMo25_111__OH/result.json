@@ -1,0 +1,73 @@
+{
+  "schema": "mi.result/1",
+  "project": "her",
+  "record": "screen/uma/NiMo25_111/OH",
+  "stage": "screen",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "model": "uma",
+    "surface": "NiMo25_111",
+    "adsorbate": "OH",
+    "facet": 111,
+    "at_frac": {
+      "Mo": 0.25,
+      "Ni": 0.75
+    }
+  },
+  "metrics": [
+    {
+      "name": "dE_H",
+      "value": -0.86,
+      "unit": "eV",
+      "method": "uma",
+      "site": "hollow"
+    },
+    {
+      "name": "dG_OH",
+      "value": -0.62,
+      "unit": "eV",
+      "method": "uma",
+      "site": "hollow"
+    },
+    {
+      "name": "dG_OH_p10",
+      "value": -0.606,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_OH_p50",
+      "value": -0.55,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_OH_p90",
+      "value": -0.462,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "n_sites_scored",
+      "value": 3.0,
+      "unit": "count",
+      "method": "uma"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "uma__NiMo25_111.json",
+      "path": "mlp/screening_oh/uma__NiMo25_111.json",
+      "sha256": "e13a63ae8cfa6be64cb888d524560fd1a7e52b65f86de66df7631b9ac5adf930"
+    }
+  ],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest",
+    "exec": "import"
+  }
+}

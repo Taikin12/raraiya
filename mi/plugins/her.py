@@ -133,9 +133,40 @@ class HERPlugin(Plugin):
     def _adsorbate_from_dir(self, name: str) -> str:
         return {"screening": "H", "screening_oh": "OH", "screening_h2o": "H2O"}.get(name, "H")
 
+    def summary_params(self, record: Record) -> dict:
+        return {"surface": record.params.get("surface"), "adsorbate": record.params.get("adsorbate")}
+
     def is_reference(self, record: Record) -> bool:
         surface = str(record.params.get("surface", "")).split("_")[0]
         return surface.lower() in self.references
+
+    def cross_check(self, rows_by_metric: dict[str, list[dict]]) -> list[str]:
+        notes: list[str] = []
+
+        def best(metric: str):
+            rows = [r for r in rows_by_metric.get(metric, []) if r.get("value") is not None]
+            if len(rows) < 2:
+                return None, None
+            ordered = sorted(rows, key=lambda r: abs(r["value"]))
+            return ordered[0], ordered[-1]
+
+        h_best, _ = best("dG_H")
+        oh_best, oh_worst = best("dG_OH")
+        if h_best and oh_best:
+            h_surface = str(h_best["params"].get("surface", ""))
+            oh_surface = str(oh_best["params"].get("surface", ""))
+            if h_surface != oh_surface:
+                notes.append(
+                    f"dG_H の最良は {h_surface}、dG_OH の最良は {oh_surface} で一致しない。"
+                    "アルカリ HER は単一記述子で順位付けできない（水の解離と OH 吸着が効く）。"
+                    "両方を見て判断すること。"
+                )
+            if oh_worst and h_surface == str(oh_worst["params"].get("surface", "")):
+                notes.append(
+                    f"{h_surface} は H 吸着が最良だが OH 吸着が最も弱い。"
+                    "これは Pt に典型的なトレードオフで、アルカリでは不利になりうる。"
+                )
+        return notes
 
     def validate(self, record: Record) -> list[str]:
         warnings: list[str] = []

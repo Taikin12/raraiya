@@ -52,6 +52,14 @@ descriptors**: the best value is the one closest to zero, not the most negative.
 - Foundation MLP errors are ~0.1–0.3 eV. MLP is for ranking; confirm the top few
   candidates with DFT before drawing conclusions.
 
+## The cross-metric check
+
+`mi verify` compares metrics across records, not just one record at a time. It
+will tell you when the best H binder is not the best OH binder, or when the best
+H binder is the worst OH binder. Treat those warnings as the main scientific
+content of an alkaline HER question, not as an inconvenience: they are saying the
+single-descriptor ranking is not enough.
+
 ## When results look wrong
 
 Check, in this order:
