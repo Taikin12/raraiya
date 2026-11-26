@@ -391,6 +391,11 @@ def _parse_set(pairs: list[str]) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # ``--json`` reads naturally at the end (``mi status --json``) but argparse
+    # only defines it on the top-level parser. Hoist it so both orders work.
+    if "--json" in argv:
+        argv = ["--json"] + [a for a in argv if a != "--json"]
     args = build_parser().parse_args(argv)
     if hasattr(args, "set"):
         args.set = _parse_set(args.set)
