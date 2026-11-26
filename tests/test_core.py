@@ -1,0 +1,299 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from mi import manifest, policy, registry, report, runner
+from mi.plugin import ExecContext, load as load_plugin
+from mi.record import Record, RecordError, Metric, digest, slug, validate
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "her"
+
+
+@pytest.fixture()
+def project():
+    return manifest.load(EXAMPLE)
+
+
+# ---------------------------------------------------------------- manifest
+
+def test_manifest_loads(project):
+    assert project.name == "her"
+    assert project.plugin == "her"
+    assert set(project.stages) == {"surfaces", "place", "screen", "dft"}
+    assert project.stages["screen"].target == "win11"
+    assert project.stages["dft"].heavy is True
+
+
+def test_dependency_order(project):
+    assert manifest.order(project, ["screen"]) == ["surfaces", "place", "screen"]
+
+
+def test_cycle_detection(tmp_path):
+    (tmp_path / "mi.toml").write_text(
+        "[project]\nname='x'\n[stages.a]\ncmd='true'\ndeps=['b']\n[stages.b]\ncmd='true'\ndeps=['a']\n"
+    )
+    p = manifest.load(tmp_path)
+    with pytest.raises(manifest.ManifestError):
+        manifest.order(p, ["a"])
+
+
+def test_unknown_target_rejected(tmp_path):
+    (tmp_path / "mi.toml").write_text(
+        "[project]\nname='x'\n[stages.a]\ncmd='true'\ntarget='nowhere'\n"
+    )
+    with pytest.raises(manifest.ManifestError):
+        manifest.load(tmp_path)
+
+
+def test_find_project_walks_up():
+    assert manifest.find_project(EXAMPLE / "runs") == EXAMPLE.resolve()
+
+
+# ---------------------------------------------------------------- argv
+
+def test_local_argv_is_split(project):
+    stage = project.stage("surfaces")
+    argv = runner.build_argv(project, stage, project.targets["local"], {})
+    assert argv[:3] == ["micromamba", "run", "-n"]
+    assert "--facets" in argv and "111" in argv
+
+
+def test_ssh_argv_keeps_nested_quotes(project):
+    stage = project.stage("screen")
+    argv = runner.build_argv(project, stage, project.targets["win11"], {"targets": ["Ni_111", "Pt_111"]})
+    assert argv[0] == "ssh" and argv[1] == "win11"
+    remote = argv[2]
+    assert "cd" in remote and "wsl.exe -d Ubuntu -- bash -lc" in remote
+    assert '--targets "Ni_111 Pt_111"' in remote
+
+
+def test_missing_placeholder_is_explicit(project):
+    stage = project.stage("screen")
+    stage = manifest.Stage(name="bad", cmd="run {nosuch}", target="local")
+    with pytest.raises(KeyError, match="nosuch"):
+        runner.build_argv(project, stage, project.targets["local"], {})
+
+
+# ---------------------------------------------------------------- policy
+
+def test_light_stage_allowed_without_approval(project):
+    stage = project.stage("surfaces")
+    verdict = policy.check(project, stage, "fp", 1)
+    assert verdict.allowed and not verdict.needs_approval
+
+
+def test_heavy_stage_needs_approval(project):
+    stage = project.stage("dft")
+    verdict = policy.check(project, stage, "fp", 4)
+    assert not verdict.allowed and verdict.needs_approval
+    assert "承認" in verdict.reason
+
+
+def test_approval_unblocks(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "approval_path", lambda p, fp: tmp_path / f"{fp}.json")
+    stage = project.stage("dft")
+    policy.grant(project, "fp")
+    assert policy.check(project, stage, "fp", 4).allowed
+
+
+def test_approval_is_bound_to_fingerprint(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "approval_path", lambda p, fp: tmp_path / f"{fp}.json")
+    stage = project.stage("dft")
+    policy.grant(project, "fp-a")
+    assert not policy.check(project, stage, "fp-b", 4).allowed
+
+
+def test_expired_approval_rejected(project, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(policy, "approval_path", lambda p, fp: tmp_path / f"{fp}.json")
+    stage = project.stage("dft")
+    policy.grant(project, "fp")
+    path = tmp_path / "fp.json"
+    data = json.loads(path.read_text())
+    data["expires"] = time.time() - 1
+    path.write_text(json.dumps(data))
+    assert not policy.check(project, stage, "fp", 4).allowed
+
+
+def test_fingerprint_is_deterministic_and_param_sensitive(project):
+    stage = project.stage("screen")
+    a = runner.fingerprint(project, stage, {"model": "uma"}, [])
+    b = runner.fingerprint(project, stage, {"model": "uma"}, [])
+    c = runner.fingerprint(project, stage, {"model": "orb"}, [])
+    assert a == b and a != c
+
+
+# ---------------------------------------------------------------- records
+
+def test_metric_roundtrip():
+    r = Record(project="p", record="a/b", metrics=[Metric("dG_H", -0.4, "eV", sd=0.1, n=3)])
+    back = validate(r.as_dict())
+    assert back.metrics[0].value == -0.4
+    assert back.metrics[0].sd == 0.1
+    assert back.metrics[0].n == 3
+
+
+def test_validate_rejects_bad_schema():
+    with pytest.raises(RecordError):
+        validate({"schema": "nope"})
+
+
+def test_validate_rejects_nan():
+    with pytest.raises(RecordError):
+        validate({"schema": "mi.result/1", "project": "p", "record": "r",
+                  "metrics": [{"name": "x", "value": float("nan")}]})
+
+
+def test_validate_rejects_non_numeric():
+    with pytest.raises(RecordError):
+        validate({"schema": "mi.result/1", "project": "p", "record": "r",
+                  "metrics": [{"name": "x", "value": "abc"}]})
+
+
+def test_value_hash_ignores_provenance():
+    a = Record(project="p", record="r", exec_id="one", metrics=[Metric("x", 1.0)])
+    b = Record(project="p", record="r", exec_id="two", metrics=[Metric("x", 1.0)])
+    assert a.value_hash == b.value_hash
+    c = Record(project="p", record="r", exec_id="two", metrics=[Metric("x", 2.0)])
+    assert a.value_hash != c.value_hash
+
+
+def test_slug_and_digest():
+    assert slug("a b/c") == "a-b-c"
+    assert digest("x") == digest("x") and digest("x") != digest("y")
+
+
+# ---------------------------------------------------------------- her plugin
+
+def test_her_split(project):
+    plugin = load_plugin("her")
+    ctx = ExecContext(
+        project_root=project.root, exec_id="e1", stage="screen", params={}, targets=[],
+        env={"host": "test"}, argv=[], native_paths=[],
+    )
+    records = plugin.split(ctx)
+    assert len(records) == 5
+    by_surface = {r.params["surface"]: r for r in records}
+    nimo = by_surface["NiMo25_111"]
+    assert nimo.params["at_frac"] == {"Ni": 0.75, "Mo": 0.25}
+    names = {m.name for m in nimo.metrics}
+    assert {"dE_H", "dG_H", "dG_H_p50", "n_sites_scored"} <= names
+
+
+def test_her_rejects_collapsed_slab(project):
+    plugin = load_plugin("her")
+    bad = Record(
+        project="her", record="screen/uma/Fe_110/H",
+        metrics=[Metric("dG_H", -7.6, "eV")],
+    )
+    with pytest.raises(RecordError, match="outside plausible range"):
+        plugin.validate(bad)
+
+
+def test_her_good_record_passes(project):
+    plugin = load_plugin("her")
+    good = Record(project="her", record="screen/uma/Ni_111/H", metrics=[Metric("dG_H", -0.28, "eV")])
+    assert plugin.validate(good) == []
+
+
+def test_her_rank_direction():
+    plugin = load_plugin("her")
+    assert plugin.better_label("dG_H") == "絶対値が最小"
+
+
+def test_her_marks_references(project):
+    plugin = load_plugin("her")
+    pt = Record(project="her", record="r", params={"surface": "Pt_111"}, metrics=[Metric("dG_H", -0.09)])
+    ni = Record(project="her", record="r", params={"surface": "Ni_111"}, metrics=[Metric("dG_H", -0.28)])
+    assert plugin.is_reference(pt) and not plugin.is_reference(ni)
+
+
+# ---------------------------------------------------------------- registry
+
+def test_collect_and_query(project, tmp_path):
+    db = registry.connect(tmp_path / "index.sqlite")
+    plugin = load_plugin("her")
+    result = registry.collect(project.root, project.result_dir, db)
+    assert result["records"] == 5
+    rows = registry.series(db, "dG_H", "her")
+    assert len(rows) == 5
+    assert all("value" in r for r in rows)
+
+
+def test_collect_is_idempotent(project, tmp_path):
+    db = registry.connect(tmp_path / "index.sqlite")
+    registry.collect(project.root, project.result_dir, db)
+    first = db.execute("SELECT COUNT(*) c FROM metrics").fetchone()["c"]
+    registry.collect(project.root, project.result_dir, db)
+    second = db.execute("SELECT COUNT(*) c FROM metrics").fetchone()["c"]
+    assert first == second
+
+
+def test_record_detail(project, tmp_path):
+    db = registry.connect(tmp_path / "index.sqlite")
+    registry.collect(project.root, project.result_dir, db)
+    detail = registry.record_detail(db, "screen/uma/NiMo25_111/H")
+    assert detail["params"]["at_frac"]["Mo"] == 0.25
+    assert {m["name"] for m in detail["metrics"]} >= {"dG_H"}
+
+
+# ---------------------------------------------------------------- report
+
+def test_report_numbers_come_from_records(project, tmp_path):
+    db = registry.connect(tmp_path / "index.sqlite")
+    registry.collect(project.root, project.result_dir, db)
+    plugin = load_plugin("her")
+    rows = registry.series(db, "dG_H", "her")
+    note = report.make_note(project, plugin, "HER", "dG_H", rows)
+    assert "最良（絶対値が最小）" in note
+    assert "-0.0860 eV" in note
+    assert "基準物質" in note
+
+
+def test_report_does_not_invent_values(project, tmp_path):
+    db = registry.connect(tmp_path / "index.sqlite")
+    registry.collect(project.root, project.result_dir, db)
+    plugin = load_plugin("her")
+    rows = registry.series(db, "dG_H", "her")
+    note = report.make_note(project, plugin, "HER", "dG_H", rows)
+    for row in rows:
+        assert report.fmt(row["value"], "eV") in note
+
+
+# ---------------------------------------------------------------- cli
+
+def test_cli_json_end_to_end(project, tmp_path, capsys):
+    from mi import cli
+    import json as _json
+
+    rc = cli.main(["-C", str(project.root), "--json", "ingest", "screen"])
+    assert rc == 0
+    payload = _json.loads(capsys.readouterr().out)
+    assert payload["imported"] == 5
+
+    rc = cli.main(["-C", str(project.root), "--json", "records", "--metric", "dG_H"])
+    assert rc == 0
+    rows = _json.loads(capsys.readouterr().out)
+    assert len(rows) == 5
+    assert {"record", "value", "unit"} <= set(rows[0])
+
+
+def test_cli_run_refuses_heavy_without_approval(project, capsys):
+    from mi import cli
+    import json as _json
+    rc = cli.main(["-C", str(project.root), "--json", "run", "dft", "--items", "4"])
+    assert rc == 2
+    payload = _json.loads(capsys.readouterr().out)
+    assert payload["needs_approval"] is True
+
+
+def test_cli_plan_reports_cost(project, capsys):
+    from mi import cli
+    import json as _json
+    rc = cli.main(["-C", str(project.root), "--json", "plan", "screen"])
+    assert rc == 0
+    steps = _json.loads(capsys.readouterr().out)
+    names = [s["stage"] for s in steps]
+    assert names == ["surfaces", "place", "screen"]
+    assert all("argv" in s and "allowed" in s for s in steps)

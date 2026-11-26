@@ -1,0 +1,72 @@
+{
+  "schema": "mi.result/1",
+  "project": "her",
+  "record": "screen/uma/Ni_111/H",
+  "stage": "screen",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "model": "uma",
+    "surface": "Ni_111",
+    "adsorbate": "H",
+    "facet": 111,
+    "at_frac": {
+      "Ni": 1.0
+    }
+  },
+  "metrics": [
+    {
+      "name": "dE_H",
+      "value": -0.5229999999999999,
+      "unit": "eV",
+      "method": "uma",
+      "site": "fcc"
+    },
+    {
+      "name": "dG_H",
+      "value": -0.283,
+      "unit": "eV",
+      "method": "uma",
+      "site": "fcc"
+    },
+    {
+      "name": "dG_H_p10",
+      "value": -0.2794,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p50",
+      "value": -0.265,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p90",
+      "value": -0.20500000000000002,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "n_sites_scored",
+      "value": 3.0,
+      "unit": "count",
+      "method": "uma"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "uma__Ni_111.json",
+      "path": "mlp/screening/uma__Ni_111.json",
+      "sha256": "a3f207b080cf495b1c363354028a88d5994233afd74c450aaec0b2d932637902"
+    }
+  ],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest",
+    "exec": "import"
+  }
+}

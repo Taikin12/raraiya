@@ -1,0 +1,39 @@
+{
+  "model": "uma",
+  "surface": "Co_111",
+  "adsorbate": "H",
+  "metal": "Co",
+  "dopant": "",
+  "dopant_frac": 0.0,
+  "facet": 111,
+  "e_h2": -6.67,
+  "e_clean": -100.0,
+  "correction_eV": 0.24,
+  "n_sites": 2,
+  "best": {
+    "site": "fcc",
+    "site_id": 1,
+    "file": "data/ads/Co_111__fcc1.extxyz",
+    "e_ads": -100.51599999999999,
+    "dE_H": -0.516,
+    "dG_H": -0.276
+  },
+  "sites": [
+    {
+      "site": "fcc",
+      "site_id": 0,
+      "file": "data/ads/Co_111__fcc0.extxyz",
+      "e_ads": -100.51599999999999,
+      "dE_H": -0.516,
+      "dG_H": -0.276
+    },
+    {
+      "site": "hcp",
+      "site_id": 1,
+      "file": "data/ads/Co_111__hcp1.extxyz",
+      "e_ads": -100.50999999999999,
+      "dE_H": -0.51,
+      "dG_H": -0.27
+    }
+  ]
+}

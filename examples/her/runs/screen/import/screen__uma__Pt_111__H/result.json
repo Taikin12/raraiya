@@ -1,0 +1,72 @@
+{
+  "schema": "mi.result/1",
+  "project": "her",
+  "record": "screen/uma/Pt_111/H",
+  "stage": "screen",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "model": "uma",
+    "surface": "Pt_111",
+    "adsorbate": "H",
+    "facet": 111,
+    "at_frac": {
+      "Pt": 1.0
+    }
+  },
+  "metrics": [
+    {
+      "name": "dE_H",
+      "value": -0.32599999999999996,
+      "unit": "eV",
+      "method": "uma",
+      "site": "ontop"
+    },
+    {
+      "name": "dG_H",
+      "value": -0.086,
+      "unit": "eV",
+      "method": "uma",
+      "site": "ontop"
+    },
+    {
+      "name": "dG_H_p10",
+      "value": -0.0824,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p50",
+      "value": -0.068,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p90",
+      "value": -0.0536,
+      "unit": "eV",
+      "method": "uma",
+      "site": "distribution"
+    },
+    {
+      "name": "n_sites_scored",
+      "value": 2.0,
+      "unit": "count",
+      "method": "uma"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "uma__Pt_111.json",
+      "path": "mlp/screening/uma__Pt_111.json",
+      "sha256": "e40be44f78f634d40a4a6dcc278af1c9eb003be41e7c348d8f637753ae55be00"
+    }
+  ],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest",
+    "exec": "import"
+  }
+}

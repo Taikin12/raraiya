@@ -1,0 +1,206 @@
+"""Execution with provenance.
+
+One *execution* runs a stage's command once. It may yield many *records*; that
+split is the whole point (loading a 6 GB MLP model once and screening 40
+surfaces is one execution but 40 records).
+
+Every execution writes ``exec.json`` next to its log. That file is the evidence
+that a number was produced by a particular command, in a particular environment,
+on a particular day. Records reference it by id.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .manifest import Project, Stage, Target
+from .record import digest
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def git_rev(path: Path) -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        )
+        rev = out.stdout.strip()
+        dirty = subprocess.run(
+            ["git", "-C", str(path), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        return f"{rev}{'+dirty' if dirty else ''}" if rev else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+@dataclass
+class ExecResult:
+    exec_id: str
+    stage: str
+    target: str
+    argv: list[str]
+    exit_code: int
+    log_path: Path
+    dir: Path
+    skipped: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return self.exit_code == 0
+
+
+def exec_dir(project: Project, exec_id: str) -> Path:
+    return project.root / "execs" / exec_id
+
+
+def make_exec_id(stage: str, fingerprint: str) -> str:
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    return f"{stamp}-{stage}-{fingerprint}"
+
+
+def fill_params(project: Project, stage: Stage, params: dict) -> dict:
+    """Merge manifest defaults, CLI overrides, and project-derived defaults.
+
+    Unknown placeholders must not crash a dry-run: use what we can discover
+    (surface names, facets) and leave the rest as an empty string that the
+    caller can see in the printed argv.
+    """
+    merged = {**stage.params, **params}
+    surfaces_dir = project.root / "data" / "surfaces"
+    names = sorted(p.stem for p in surfaces_dir.glob("*.extxyz")) if surfaces_dir.is_dir() else []
+    merged.setdefault("targets", names)
+    merged.setdefault("facets", "111")
+    return merged
+
+
+def build_argv(project: Project, stage: Stage, target: Target, params: dict) -> list[str]:
+    """Build the argv for one execution.
+
+    The command string is kept intact for remote targets: it is passed as a
+    single quoted argument to the remote shell, so the user's own quoting (and
+    nested quotes for ``bash -lc``) survives. Local targets are split with
+    shlex because there is no shell in between.
+    """
+    values = {k: _fmt(v) for k, v in fill_params(project, stage, params).items()}
+    try:
+        cmd = stage.cmd.format(**values)
+    except KeyError as exc:
+        raise KeyError(f"stage {stage.name!r}: cmd uses unknown placeholder {exc.args[0]!r}") from exc
+
+    if target.kind in ("ssh", "docker-remote"):
+        remote = " ".join((*target.prefix, shlex.quote(cmd))) if target.prefix else cmd
+        if target.workdir:
+            remote = f"cd {shlex.quote(target.workdir)} && {remote}"
+        return ["ssh", target.host, remote] if target.host else ["bash", "-lc", remote]
+    if target.kind == "docker":
+        image = target.host or "python:3.12"
+        workdir = target.workdir or "/work"
+        return ["docker", "run", "--rm", "-v", f"{project.root}:{workdir}", "-w", workdir, image,
+                "bash", "-lc", cmd]
+    return shlex.split(cmd)
+
+
+def _fmt(value) -> str:
+    if isinstance(value, (list, tuple)):
+        return " ".join(_fmt(v) for v in value)
+    return str(value)
+
+
+def fingerprint(project: Project, stage: Stage, params: dict, inputs: list[Path]) -> str:
+    """Deterministic id for 'the same computation'. Inputs' hashes are included."""
+    material = [project.name, stage.name, json.dumps(params, sort_keys=True, default=str), git_rev(project.root)]
+    for path in inputs:
+        try:
+            st = path.stat()
+            material.append(f"{path.relative_to(project.root)}:{st.st_size}:{int(st.st_mtime)}")
+        except (OSError, ValueError):
+            material.append(str(path))
+    return digest(*material, length=10)
+
+
+def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
+        inputs: list[Path] | None = None, skip_existing: bool = True) -> ExecResult:
+    target = project.targets[stage.target]
+    fp = fingerprint(project, stage, params, inputs or [])
+    exec_id = make_exec_id(stage.name, fp)
+    directory = exec_dir(project, exec_id)
+    argv = build_argv(project, stage, target, params)
+
+    if dry_run:
+        return ExecResult(exec_id, stage.name, target.name, argv, 0, directory / "stdout.log", directory, skipped=True)
+
+    if skip_existing:
+        existing = _find_success(project, stage.name, fp)
+        if existing is not None:
+            return ExecResult(existing.name, stage.name, target.name, argv, 0,
+                              existing / "stdout.log", existing, skipped=True)
+
+    directory.mkdir(parents=True, exist_ok=True)
+    log_path = directory / "stdout.log"
+    started = _now()
+    env = {**os.environ, **target.env, "MI_EXEC_ID": exec_id, "MI_PROJECT": project.name,
+           "MI_PROJECT_ROOT": str(project.root)}
+
+    with log_path.open("wb") as log:
+        proc = subprocess.run(argv, cwd=project.root, env=env, stdout=log, stderr=subprocess.STDOUT)
+    finished = _now()
+
+    record = {
+        "exec": exec_id,
+        "project": project.name,
+        "stage": stage.name,
+        "target": target.name,
+        "target_kind": target.kind,
+        "fingerprint": fp,
+        "params": params,
+        "argv": argv,
+        "cwd": str(project.root),
+        "exit_code": proc.returncode,
+        "started_at": started,
+        "finished_at": finished,
+        "git": git_rev(project.root),
+        "log": str(log_path.relative_to(project.root)),
+        "python": sys.version.split()[0],
+        "host": os.uname().nodename,
+    }
+    (directory / "exec.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    return ExecResult(exec_id, stage.name, target.name, argv, proc.returncode, log_path, directory)
+
+
+def _find_success(project: Project, stage: str, fp: str) -> Path | None:
+    base = project.root / "execs"
+    if not base.is_dir():
+        return None
+    for candidate in sorted(base.iterdir(), reverse=True):
+        meta = candidate / "exec.json"
+        if not meta.is_file():
+            continue
+        try:
+            data = json.loads(meta.read_text())
+        except json.JSONDecodeError:
+            continue
+        if data.get("stage") == stage and data.get("fingerprint") == fp and data.get("exit_code") == 0:
+            return candidate
+    return None
+
+
+def tail(path: Path, lines: int = 20) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        content = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(content[-lines:])

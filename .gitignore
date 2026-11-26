@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Harness state (derived; rebuild with `mi collect`)
+examples/*/.mi/
+examples/*/execs/
+!examples/*/runs/
+
+# Node
+node_modules/
+
+# extension smoke build
+.pytest-ext/

@@ -1,0 +1,135 @@
+"""Pluggable, project-specific knowledge.
+
+The harness knows nothing about adsorption energies. A plugin does three things:
+
+* ``split(exec_ctx)`` — turn one execution's native output into many records
+  (one model load can produce dozens of results; see HER's screen_batch).
+* ``validate(record)`` — reject values that are physically impossible or known
+  to be artefacts (a collapsed slab at -8.8 eV, a NaN, a wrong unit).
+* ``rank`` / ``better`` — say which direction is "good" for a metric.
+
+Register a plugin in ``mi.toml`` with ``[project] plugin = "her"`` and place the
+module anywhere importable (``MI_PLUGIN_PATH``) or in ``mi/plugins/``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .record import Record
+
+
+@dataclass
+class ExecContext:
+    project_root: Path
+    exec_id: str
+    stage: str
+    params: dict
+    targets: list[str]
+    env: dict
+    argv: list[str]
+    native_paths: list[Path]
+
+    def native(self, *patterns: str) -> list[Path]:
+        out = []
+        for pattern in patterns:
+            out.extend(self.project_root.glob(pattern))
+        seen, uniq = set(), []
+        for p in out:
+            if p not in seen and p.is_file():
+                seen.add(p)
+                uniq.append(p)
+        return sorted(uniq)
+
+
+class Plugin:
+    """Default behaviour: one result file = one record."""
+
+    name = "generic"
+
+    #: which direction is better; "abs" means |x| -> 0
+    better: dict[str, str] = {}
+
+    #: materials that are literature benchmarks, not screening candidates
+    references: set[str] = set()
+
+    def split(self, ctx: ExecContext) -> list[Record]:
+        return []
+
+    def validate(self, record: Record) -> list[str]:
+        """Return warnings; raise ``ValueError`` to reject the record."""
+        return []
+
+    def rank_key(self, metric: str):
+        mode = self.better.get(metric, "abs")
+        if mode == "max":
+            return lambda r: -r.value
+        if mode == "min":
+            return lambda r: r.value
+        return lambda r: abs(r.value)
+
+    def better_label(self, metric: str) -> str:
+        return {"abs": "絶対値が最小", "max": "最大", "min": "最小"}.get(
+            self.better.get(metric, "abs"), "絶対値が最小"
+        )
+
+
+_CACHE: dict[str, Plugin] = {}
+
+
+def load(name: str) -> Plugin:
+    """Resolve a plugin by name.
+
+    External plugin directories win over the bundled ones so a project can
+    shadow ``her`` without forking the harness. Bundled plugins are imported as
+    ``mi.plugins.<name>`` so their relative imports work.
+    """
+    if name in _CACHE:
+        return _CACHE[name]
+    for base in _external_paths():
+        candidate = base / f"{name}.py"
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location(f"mi_plugin_{name}", candidate)
+            if spec and spec.loader:
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = module
+                spec.loader.exec_module(module)
+                _CACHE[name] = _instantiate(module)
+                return _CACHE[name]
+    try:
+        module = importlib.import_module(f"mi.plugins.{name}")
+    except ImportError:
+        module = importlib.import_module("mi.plugins.generic")
+    _CACHE[name] = _instantiate(module)
+    return _CACHE[name]
+
+
+def _instantiate(module) -> Plugin:
+    candidates = [
+        getattr(module, "PLUGIN", None),
+        getattr(module, "Plugin", None),
+    ]
+    for c in candidates:
+        if isinstance(c, Plugin):
+            return c
+        if isinstance(c, type) and issubclass(c, Plugin):
+            return c()
+    return Plugin()
+
+
+def _external_paths() -> list[Path]:
+    """Where to look for project-supplied plugins (not the bundled ones)."""
+    paths = []
+    for entry in os.getenv("MI_PLUGIN_PATH", "").split(os.pathsep):
+        if entry:
+            paths.append(Path(entry).expanduser())
+    root = os.getenv("MI_PROJECT")
+    if root:
+        paths.append(Path(root) / "plugins")
+    if Path.cwd().is_dir():
+        paths.append(Path.cwd() / "plugins")
+    return paths

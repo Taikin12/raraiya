@@ -1,0 +1,162 @@
+"""HER: MLP screening of the hydrogen adsorption free energy.
+
+Native output is ``mlp/screening[_oh|_h2o]/<model>__<surface>.json`` — one file
+per (model, surface, adsorbate), containing every adsorption site. The record
+grain is one file, because that is the unit a human reasons about ("what is
+dG_H* on NiMo25?").
+
+Two kinds of numbered knowledge live here rather than in the harness:
+
+* ``dG`` is Sabatier-like, so |dG| -> 0 is best.
+* adsorption free energies outside roughly ±1.5 eV are not credible for this
+  chemistry; they usually mean the slab collapsed during relaxation or that H
+  migrated subsurface. Those records are rejected with a reason, not silently
+  dropped.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+from pathlib import Path
+
+from ..plugin import ExecContext, Plugin
+from ..record import Record, RecordError, Metric, digest, slug
+
+ADS = {"H": ("screening", "dG_H"), "OH": ("screening_oh", "dG_OH"), "H2O": ("screening_h2o", "dG_H2O")}
+BOUNDS = {"dG_H": (-1.5, 1.5), "dG_OH": (-3.0, 3.0), "dG_H2O": (-3.0, 3.0)}
+ELEMENTS = ("Ni", "Co", "Mo", "Fe", "Cu", "W", "Cr", "Mn", "Pt", "Au", "Ag", "Pd", "Ru", "Rh", "Ir")
+
+
+def parse_composition(name: str) -> dict[str, float]:
+    base = name.split("_")[0]
+    explicit: dict[str, float] = {}
+    balance: str | None = None
+    i = 0
+    while i < len(base):
+        el = base[i : i + 2]
+        if el not in ELEMENTS:
+            break
+        i += 2
+        j = i
+        while j < len(base) and (base[j].isdigit() or base[j] == "."):
+            j += 1
+        if j > i:
+            explicit[el] = float(base[i:j])
+            i = j
+        elif balance is None:
+            balance = el
+    if balance is not None:
+        explicit[balance] = max(0.0, 100.0 - sum(explicit.values()))
+    total = sum(explicit.values()) or 1.0
+    return {k: v / total for k, v in explicit.items()}
+
+
+def _pct(values: list[float], q: float) -> float:
+    if not values:
+        return float("nan")
+    s = sorted(values)
+    if len(s) == 1:
+        return s[0]
+    idx = (len(s) - 1) * q
+    lo, hi = int(idx), min(int(idx) + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (idx - lo)
+
+
+class HERPlugin(Plugin):
+    name = "her"
+    better = {"dG_H": "abs", "dG_OH": "abs", "dG_H2O": "abs", "Ea": "min", "D": "max"}
+
+    #: Pt/Au are the textbook near-zero dG_H* references used to sanity-check
+    #: the model. Reporting them as "best" would drown out the real question
+    #: (which Ni alloy is best), so the report calls them out instead.
+    references = {"pt", "au", "ag"}
+
+    def split(self, ctx: ExecContext) -> list[Record]:
+        records: list[Record] = []
+        for path in ctx.native("mlp/screening/*.json", "mlp/screening_oh/*.json", "mlp/screening_h2o/*.json"):
+            if path.name.startswith("_ref_"):
+                continue
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            adsorbate = data.get("adsorbate") or self._adsorbate_from_dir(path.parent.name)
+            label = data.get("model") or path.name.split("__")[0]
+            surface = data.get("surface") or path.stem.split("__")[-1]
+            metric_name = ADS.get(adsorbate, ("screening", "dG_H"))[1]
+
+            best = data.get("best") or {}
+            sites = data.get("sites") or []
+            values = [s.get("dG_H") for s in sites if isinstance(s.get("dG_H"), (int, float))]
+
+            metrics = []
+            if best.get("dE_H") is not None:
+                metrics.append(Metric("dE_H", float(best["dE_H"]), "eV", method=label, site=best.get("site", "")))
+            if best.get("dG_H") is not None:
+                metrics.append(
+                    Metric(metric_name, float(best["dG_H"]), "eV", method=label, site=best.get("site", ""))
+                )
+            if values:
+                metrics += [
+                    Metric(f"{metric_name}_p10", _pct(values, 0.10), "eV", method=label, site="distribution"),
+                    Metric(f"{metric_name}_p50", statistics.median(values), "eV", method=label, site="distribution"),
+                    Metric(f"{metric_name}_p90", _pct(values, 0.90), "eV", method=label, site="distribution"),
+                    Metric("n_sites_scored", float(len(values)), "count", method=label),
+                ]
+
+            record = Record(
+                project=ctx.project_root.name,
+                record=f"{ctx.stage}/{label}/{surface}/{adsorbate}",
+                stage=ctx.stage,
+                params={
+                    "model": label,
+                    "surface": surface,
+                    "adsorbate": adsorbate,
+                    "facet": data.get("facet"),
+                    "at_frac": parse_composition(surface),
+                },
+                metrics=metrics,
+                artifacts=[
+                    {
+                        "name": path.name,
+                        "path": str(path.relative_to(ctx.project_root)),
+                        "sha256": digest(path.read_text(errors="replace"), length=64),
+                    }
+                ],
+                env={**ctx.env, "exec": ctx.exec_id},
+                exec_id=ctx.exec_id,
+            )
+            records.append(record)
+        return records
+
+    def _adsorbate_from_dir(self, name: str) -> str:
+        return {"screening": "H", "screening_oh": "OH", "screening_h2o": "H2O"}.get(name, "H")
+
+    def is_reference(self, record: Record) -> bool:
+        surface = str(record.params.get("surface", "")).split("_")[0]
+        return surface.lower() in self.references
+
+    def validate(self, record: Record) -> list[str]:
+        warnings: list[str] = []
+        for m in record.metrics:
+            lo, hi = BOUNDS.get(m.name, (float("-inf"), float("inf")))
+            if not (lo <= m.value <= hi):
+                raise RecordError(
+                    f"{record.record}: {m.name}={m.value:.3g} outside plausible range "
+                    f"[{lo}, {hi}]; likely a collapsed slab or subsurface artefact"
+                )
+            if m.sd is not None and m.sd < 0:
+                raise RecordError(f"{record.record}: negative sd on {m.name}")
+        distribution = {m.name: m.value for m in record.metrics if m.site == "distribution"}
+        if "dG_H_p50" in distribution and "dG_H" in {m.name: m.value for m in record.metrics}:
+            best = next(m.value for m in record.metrics if m.name in ("dG_H", "dG_OH", "dG_H2O") and m.site != "distribution")
+            if best < distribution.get("dG_H_p50", best) - 0.5:
+                warnings.append(
+                    f"{record.record}: best site is 0.5 eV stronger than the median site "
+                    "— the ranking is dominated by a rare strong-binding site"
+                )
+        return warnings
+
+
+PLUGIN = HERPlugin()
