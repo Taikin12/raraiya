@@ -328,3 +328,14 @@ def test_cross_check_silent_when_agree(project):
         "dG_OH": [{"record": "a", "params": {"surface": "Ni_111"}, "value": 0.06}],
     }
     assert plugin.cross_check(rows) == []
+
+
+def test_json_flag_works_in_any_position(project, capsys):
+    from mi import cli
+    import json as _json
+    rc = cli.main(["-C", str(project.root), "status", "--json"])
+    assert rc == 0
+    assert _json.loads(capsys.readouterr().out)["project"] == "her"
+    rc = cli.main(["-C", str(project.root), "--json", "status"])
+    assert rc == 0
+    assert _json.loads(capsys.readouterr().out)["project"] == "her"
