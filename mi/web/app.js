@@ -149,7 +149,7 @@ function renderTabs() {
 function activate(id) {
   state.active = id;
   renderTabs();
-  for (const name of ["editor", "records", "proposals", "notes", "jobs"]) {
+  for (const name of ["editor", "records", "proposals", "notes", "jobs", "settings"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -165,6 +165,7 @@ function activate(id) {
   if (id.startsWith("records:")) void loadRecords();
   if (id.startsWith("proposals:")) void loadProposals();
   if (id.startsWith("jobs:")) void loadJobs();
+  if (id.startsWith("settings:")) void loadSettings();
 }
 
 function ensureTab(kind, id, title) {
@@ -552,6 +553,204 @@ async function removeWorkspaceMember(name) {
   toast(`${name} を外しました`);
 }
 
+/* ---------------------------------------------------------------- settings */
+
+const cfg = { state: null, view: "form" };
+
+async function loadSettings() {
+  cfg.state = await api(`${API}/settings`);
+  renderProjectForm();
+  renderTargets();
+  renderStages();
+  $("#raw-toml").value = cfg.state.raw;
+  $("#raw-status").textContent = "";
+  document.querySelectorAll(".seg-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.view === cfg.view));
+  $("#settings-form").hidden = cfg.view !== "form";
+  $("#settings-raw").hidden = cfg.view !== "raw";
+}
+
+function field(label, name, value, type = "text", attrs = "") {
+  return `<label class="cfg-field">
+    <span>${esc(label)}</span>
+    <input data-cfg="${esc(name)}" type="${type}" value="${esc(value ?? "")}" ${attrs} />
+  </label>`;
+}
+
+function renderProjectForm() {
+  const p = cfg.state.project || {};
+  $("#cfg-project").innerHTML =
+    field("名前", "name", p.name) +
+    field("プラグイン", "plugin", p.plugin || "generic") +
+    field("結果ディレクトリ", "result_dir", p.result_dir || "runs") +
+    `<div class="cfg-actions"><button class="btn primary" type="button" data-save="project">プロジェクトを保存</button></div>`;
+}
+
+function renderTargets() {
+  const targets = cfg.state.targets || {};
+  $("#cfg-targets").innerHTML = Object.values(targets).map((t) => {
+    const builtin = t.name === "local";
+    return `<div class="cfg-block" data-target="${esc(t.name)}">
+      <div class="cfg-block-head">
+        <strong>${esc(t.name)}</strong>
+        <span class="tag">${esc(t.kind)}</span>
+        ${builtin ? `<span class="dim small">組み込み</span>`
+                  : `<button class="link-btn" data-remove-target="${esc(t.name)}" title="削除">✕</button>`}
+      </div>
+      <div class="cfg-grid">
+        ${builtin ? "" : field("kind", "kind", t.kind)}
+        ${field("host", "host", t.host)}
+        ${field("workdir", "workdir", t.workdir)}
+        ${builtin ? "" : field("prefix（空白区切り）", "prefix", (t.prefix || []).join(" "))}
+      </div>
+      ${builtin ? "" : `<div class="cfg-actions"><button class="btn" type="button" data-save-target="${esc(t.name)}">保存</button></div>`}
+    </div>`;
+  }).join("");
+}
+
+function renderStages() {
+  const stages = cfg.state.stages || {};
+  const targets = Object.keys(cfg.state.targets || {});
+  $("#cfg-stages").innerHTML = Object.keys(stages).length
+    ? Object.values(stages).map((st) => `<div class="cfg-block" data-stage="${esc(st.name)}">
+        <div class="cfg-block-head">
+          <strong>${esc(st.name)}</strong>
+          ${st.heavy ? `<span class="tag">heavy</span>` : ""}
+          ${st.gpu ? `<span class="tag">gpu ${esc(st.gpu)}</span>` : ""}
+          <button class="link-btn" data-remove-stage="${esc(st.name)}" title="削除">✕</button>
+        </div>
+        <div class="cfg-grid">
+          ${field("コマンド", "cmd", st.cmd)}
+          <label class="cfg-field"><span>実行先</span>
+            <select data-cfg="target">
+              ${targets.map((t) => `<option value="${esc(t)}" ${t === st.target ? "selected" : ""}>${esc(t)}</option>`).join("")}
+            </select>
+          </label>
+          ${field("依存（空白区切り）", "deps", (st.deps || []).join(" "))}
+          ${field("plugin", "plugin", st.plugin)}
+          ${field("推定分/件", "est_min_per_item", st.est_min_per_item, "number", 'step="0.1" min="0"')}
+          ${field("GPU", "gpu", st.gpu, "number", 'step="1" min="0"')}
+          <label class="cfg-field check">
+            <input data-cfg="heavy" type="checkbox" ${st.heavy ? "checked" : ""} />
+            <span>heavy（承認必須）</span>
+          </label>
+        </div>
+        <div class="cfg-actions"><button class="btn" type="button" data-save-stage="${esc(st.name)}">保存</button></div>
+      </div>`).join("")
+    : `<p class="dim">ステージがありません。下から追加してください。</p>`;
+}
+
+function readBlock(el) {
+  const values = {};
+  el.querySelectorAll("[data-cfg]").forEach((input) => {
+    const key = input.dataset.cfg;
+    if (input.type === "checkbox") values[key] = input.checked;
+    else if (input.type === "number") values[key] = input.value === "" ? "" : Number(input.value);
+    else values[key] = input.value;
+  });
+  return values;
+}
+
+async function saveSettings(body) {
+  body.project = state.project;
+  body.sha256 = cfg.state.sha256;
+  try {
+    cfg.state = await api(`${API}/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    await loadSettings();
+    toast("設定を保存しました");
+  } catch (err) {
+    $("#raw-status").textContent = err.message;
+    toast(`保存できません: ${err.message}`);
+  }
+}
+
+async function saveRawToml() {
+  const text = $("#raw-toml").value;
+  try {
+    cfg.state = await api(`${API}/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: state.project, kind: "raw", raw: text, sha256: cfg.state.sha256 }),
+    });
+    $("#raw-status").textContent = "保存しました";
+    toast("mi.toml を保存しました");
+  } catch (err) {
+    $("#raw-status").textContent = err.message;
+    toast(`保存できません: ${err.message}`);
+  }
+}
+
+function initSettings() {
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      cfg.view = btn.dataset.view;
+      document.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-selected", String(b === btn));
+      });
+      $("#settings-form").hidden = cfg.view !== "form";
+      $("#settings-raw").hidden = cfg.view !== "raw";
+    };
+  });
+
+  $("#settings-form").addEventListener("click", (ev) => {
+    const saveProject = ev.target.closest("[data-save='project']");
+    if (saveProject) {
+      void saveSettings({ kind: "project", values: readBlock($("#cfg-project")) });
+      return;
+    }
+    const saveStage = ev.target.closest("[data-save-stage]");
+    if (saveStage) {
+      const name = saveStage.dataset.saveStage;
+      const block = document.querySelector(`[data-stage="${CSS.escape(name)}"]`);
+      void saveSettings({ kind: "stage", name, values: readBlock(block) });
+      return;
+    }
+    const saveTarget = ev.target.closest("[data-save-target]");
+    if (saveTarget) {
+      const name = saveTarget.dataset.saveTarget;
+      const block = document.querySelector(`[data-target="${CSS.escape(name)}"]`);
+      void saveSettings({ kind: "target", name, values: readBlock(block) });
+      return;
+    }
+    const removeStage = ev.target.closest("[data-remove-stage]");
+    if (removeStage) {
+      if (confirm(`${removeStage.dataset.removeStage} を削除しますか？`)) {
+        void saveSettings({ kind: "remove-stage", name: removeStage.dataset.removeStage });
+      }
+      return;
+    }
+    const removeTarget = ev.target.closest("[data-remove-target]");
+    if (removeTarget) {
+      if (confirm(`${removeTarget.dataset.removeTarget} を削除しますか？`)) {
+        void saveSettings({ kind: "remove-target", name: removeTarget.dataset.removeTarget });
+      }
+    }
+  });
+
+  $("#stage-add").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("#stage-name").value.trim();
+    if (!name) return;
+    $("#stage-name").value = "";
+    void saveSettings({ kind: "stage", name, values: { cmd: "true", target: "local" } });
+  });
+
+  $("#target-add").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("#target-name").value.trim();
+    if (!name) return;
+    $("#target-name").value = "";
+    void saveSettings({ kind: "target", name, values: { kind: $("#target-kind").value } });
+  });
+
+  $("#raw-save").onclick = () => void saveRawToml();
+}
+
 /* ---------------------------------------------------------------- chat */
 
 function addMsg(role, text, cls = "") {
@@ -591,6 +790,7 @@ function initTabsNav() {
   ensureTab("notes", "main", "ノート");
   ensureTab("proposals", "main", "提案");
   ensureTab("jobs", "main", "ジョブ");
+  ensureTab("settings", "main", "設定");
   activate(tabId(state.tabs[0]));
 }
 
@@ -675,6 +875,7 @@ async function boot() {
     }
   });
 
+  initSettings();
   try {
     await loadProject("");
     await loadTree();

@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import manifest as manifest_mod
+from .. import config as config_mod
 from .. import notes as notes_mod
 from .. import proposal as proposal_mod
 from .. import registry, report
@@ -153,6 +154,39 @@ class App:
         saved = notes_mod.save(note, title=payload.get("title"), body=payload.get("body"))
         self.bus.publish("note.saved", project=project.name, id=saved.path.stem)
         return saved.as_dict()
+
+    # -------------------------------------------------- settings
+
+    def settings(self, project_name: str = "") -> dict:
+        project = self.project(project_name)
+        payload = config_mod.view(project.root)
+        payload["plugins"] = _plugin_names()
+        return payload
+
+    def save_settings(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        sha = payload.get("sha256")
+        kind = payload.get("kind")
+
+        if kind == "raw":
+            result = config_mod.write_raw(project.root, payload.get("raw", ""), expect_sha=sha)
+        elif kind == "project":
+            result = config_mod.set_project(project.root, payload.get("values", {}), expect_sha=sha)
+        elif kind == "target":
+            result = config_mod.set_target(project.root, payload["name"], payload.get("values", {}), expect_sha=sha)
+        elif kind == "stage":
+            result = config_mod.set_stage(project.root, payload["name"], payload.get("values", {}), expect_sha=sha)
+        elif kind == "remove-stage":
+            result = config_mod.remove_stage(project.root, payload["name"])
+        elif kind == "remove-target":
+            result = config_mod.remove_target(project.root, payload["name"])
+        else:
+            return {"error": f"unknown edit kind {kind!r}"}
+
+        self.bus.publish("config.saved", project=project.name, edit=kind)
+        return {**config_mod.view(project.root), "changed": result.get("changed", True)}
 
     # -------------------------------------------------- workspace
 
@@ -324,6 +358,20 @@ class App:
         return {"id": proposal.id, "status": proposal.status}
 
 
+def _plugin_names() -> list[str]:
+    from importlib import resources
+    names = set()
+    try:
+        base = resources.files("mi").joinpath("plugins")
+        for entry in base.iterdir():
+            if entry.name.endswith(".py") and entry.name != "__init__.py":
+                names.add(entry.name[:-3])
+    except (ModuleNotFoundError, FileNotFoundError):
+        pass
+    names.add("generic")
+    return sorted(names)
+
+
 def runner_argv(project, stage, params) -> list[str]:
     from .. import runner
     from .. import policy
@@ -398,6 +446,8 @@ def make_handler(app: App):
                     detail = app.record(unquote(path[len("/api/record/"):]), project)
                     return self._json(detail or {"error": "not found"},
                                       200 if detail else 404)
+                if path == "/api/settings":
+                    return self._json(app.settings(project))
                 if path == "/api/notes":
                     return self._json(app.notes(project))
                 if path.startswith("/api/notes/"):
@@ -420,6 +470,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:
                 return self._json({"error": str(exc)}, 400)
+            except config_mod.ConfigError as exc:
+                return self._json({"error": str(exc)}, 422)
 
             self._static(path)
 
@@ -431,6 +483,8 @@ def make_handler(app: App):
             try:
                 if path == "/api/file":
                     return self._json(app.save_file(body))
+                if path == "/api/settings":
+                    return self._json(app.save_settings(body))
                 if path == "/api/notes":
                     return self._json(app.create_note(body))
                 if path.startswith("/api/notes/"):
@@ -455,6 +509,8 @@ def make_handler(app: App):
             except PermissionError as exc:
                 return self._json({"error": str(exc)}, 403)
             except proposal_mod.ProposalError as exc:
+                return self._json({"error": str(exc)}, 422)
+            except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
             return self._json({"error": "not found"}, 404)
 

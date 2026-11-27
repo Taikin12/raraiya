@@ -298,3 +298,47 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   background: var(--bg); color: var(--fg);
 }
 .dialog-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+/* ---------------------------------------------------------------- settings */
+
+.settings-pane { padding: 16px 20px; }
+.settings-head { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.settings-head h2 { margin: 0; font-size: 16px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-left: auto; }
+.seg-btn {
+  font: inherit; font-size: 12px; padding: 4px 14px; border: 0; cursor: pointer;
+  background: var(--bg); color: var(--dim);
+}
+.seg-btn.active { background: var(--accent-soft); color: var(--fg); font-weight: 700; }
+
+.cfg-section { margin-bottom: 22px; }
+.cfg-section h3 { font-size: 14px; margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.small { font-size: 12px; }
+.cfg-block {
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  padding: 10px 12px; margin-bottom: 8px; background: var(--panel);
+}
+.cfg-block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cfg-block-head .link-btn { margin-left: auto; }
+.cfg-grid { display: grid; gap: 8px 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.cfg-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dim); }
+.cfg-field.check { flex-direction: row; align-items: center; gap: 6px; }
+.cfg-field input:not([type=checkbox]) {
+  font: inherit; font-size: 13px; color: var(--fg); padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  background: var(--bg); width: 100%;
+}
+.cfg-field input.mono, .cfg-field input[data-cfg=cmd] { font-family: var(--font-family-mono); }
+.cfg-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 8px; }
+.cfg-add { display: flex; gap: 6px; margin-top: 6px; }
+.cfg-add input {
+  flex: 1; font: inherit; font-size: 13px; padding: 5px 8px;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  background: var(--bg); color: var(--fg);
+}
+#raw-toml {
+  width: 100%; min-height: 60vh; resize: vertical;
+  font: 13px/1.7 var(--font-family-mono); padding: 12px;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  background: var(--bg); color: var(--fg); tab-size: 2;
+}

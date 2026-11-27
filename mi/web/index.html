@@ -91,6 +91,48 @@
       </div>
     </div>
 
+    <!-- settings -->
+    <div class="pane settings-pane" id="pane-settings" hidden>
+      <div class="settings-head">
+        <h2>設定</h2>
+        <div class="seg" role="tablist" aria-label="設定の表示">
+          <button class="seg-btn active" data-view="form" role="tab" aria-selected="true">フォーム</button>
+          <button class="seg-btn" data-view="raw" role="tab" aria-selected="false">mi.toml</button>
+        </div>
+      </div>
+      <div id="settings-form">
+        <section class="cfg-section">
+          <h3>プロジェクト</h3>
+          <div class="cfg-grid" id="cfg-project"></div>
+        </section>
+        <section class="cfg-section">
+          <h3>実行先</h3>
+          <div id="cfg-targets"></div>
+          <form id="target-add" class="cfg-add">
+            <input id="target-name" placeholder="名前（例: win11）" />
+            <select id="target-kind"><option value="ssh">ssh</option><option value="docker">docker</option><option value="local">local</option></select>
+            <button class="btn" type="submit">追加</button>
+          </form>
+        </section>
+        <section class="cfg-section">
+          <h3>ステージ</h3>
+          <p class="dim small">実行の単位。DAG は依存（deps）で決まります。推定コストが予算を超えると承認が必要になります。</p>
+          <div id="cfg-stages"></div>
+          <form id="stage-add" class="cfg-add">
+            <input id="stage-name" placeholder="名前（例: screen）" />
+            <button class="btn" type="submit">追加</button>
+          </form>
+        </section>
+      </div>
+      <div id="settings-raw" hidden>
+        <textarea id="raw-toml" spellcheck="false" aria-label="mi.toml"></textarea>
+        <div class="cfg-actions">
+          <span class="dim small" id="raw-status"></span>
+          <button class="btn primary" type="button" id="raw-save">mi.toml を保存</button>
+        </div>
+      </div>
+    </div>
+
     <!-- jobs -->
     <div class="pane jobs-pane" id="pane-jobs" hidden>
       <div id="jobs"></div>
