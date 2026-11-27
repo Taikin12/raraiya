@@ -123,3 +123,110 @@ def test_example_workspace_is_valid():
     assert ws.name == "materials"
     assert {m.name for m in ws.members} == {"HER", "permeation", "plating"}
     assert all(m.ok for m in ws.members)
+
+
+# ---------------------------------------------------------------- server
+
+def test_event_bus_replays_from_last_id():
+    from mi.server.events import Bus
+    bus = Bus()
+    bus.publish("a", n=1)
+    bus.publish("b", n=2)
+    with bus.subscribe() as sub:
+        assert [e.kind for e in [next(sub), next(sub)]] == ["a", "b"]
+    with bus.subscribe(last_id=1) as sub:  # reconnect: only what was missed
+        assert next(sub).kind == "b"
+
+
+def test_event_bus_does_not_block_on_a_stalled_subscriber():
+    from mi.server.events import Bus
+    bus = Bus()
+    sub = bus.subscribe(maxsize=1)
+    for i in range(50):  # overflows the channel
+        bus.publish("x", n=i)
+    assert sub._channel.qsize() <= 1
+    sub.close()
+
+
+def test_queue_runs_jobs_in_order_with_one_worker():
+    import threading
+    from mi.server.queue import Queue, DONE
+
+    seen = []
+    done = threading.Event()
+
+    def runner(job):
+        seen.append(job.params["n"])
+        if len(seen) == 3:
+            done.set()
+        return 0
+
+    q = Queue(runner, workers=1)
+    for n in range(3):
+        q.submit("p", "s", ["true"], {"n": n})
+    assert done.wait(5)
+    q.stop()
+    assert seen == [0, 1, 2]
+
+
+def test_queue_marks_failures_and_keeps_the_worker_alive():
+    import threading
+    from mi.server.queue import Queue, DONE, FAILED
+
+    first = threading.Event()
+
+    def runner(job):
+        if job.params.get("boom"):
+            raise RuntimeError("boom")
+        first.set()
+        return 0
+
+    q = Queue(runner, workers=1)
+    bad = q.submit("p", "s", ["true"], {"boom": True})
+    good = q.submit("p", "s", ["true"], {})
+    assert first.wait(5)
+    q.stop()
+    assert bad.status == FAILED and "boom" in bad.error
+    assert good.status == DONE
+
+
+def test_queue_cancel_only_applies_to_queued_jobs():
+    import time
+    from mi.server.queue import Queue, CANCELLED
+
+    q = Queue(lambda job: (time.sleep(0.05), 0)[1], workers=1)
+    a = q.submit("p", "s", ["true"])
+    b = q.submit("p", "s", ["true"])
+    time.sleep(0.02)
+    assert q.cancel(b.id) is (b.status == CANCELLED)
+    q.stop()
+
+
+def test_server_app_reports_workspace_and_projects(tmp_path):
+    from mi.server.http import App
+    root = Path(__file__).resolve().parent.parent / "examples" / "workspace"
+    app = App(root, allow_write=False)
+    status = app.status()
+    assert status["workspace"] == "materials"
+    assert {m["name"] for m in status["members"]} == {"HER", "permeation", "plating"}
+    assert status["writable"] is False
+    app.queue.stop()
+
+
+def test_server_refuses_writes_when_read_only(tmp_path):
+    from mi.server.http import App
+    root = Path(__file__).resolve().parent.parent / "examples" / "workspace"
+    app = App(root, allow_write=False)
+    result = app.submit({"project": "HER", "stage": "run"})
+    assert "error" in result and "read-only" in result["error"]
+    app.queue.stop()
+
+
+def test_runner_argv_rejects_heavy_without_approval(tmp_path):
+    from mi.server.http import runner_argv
+    import shutil
+    root = tmp_path / "her"
+    shutil.copytree(Path(__file__).resolve().parent.parent / "examples" / "her", root)
+    project = manifest.load(root)
+    with pytest.raises(PermissionError):
+        runner_argv(project, project.stage("dft"), {})

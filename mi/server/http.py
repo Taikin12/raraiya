@@ -1,0 +1,357 @@
+"""The HTTP server: API, SSE, and static files.
+
+This is the whole product surface. The CLI and the Pi extension are clients of
+the same endpoints, which is what keeps the three entry points from drifting:
+there is one implementation of "what does this project contain", and it is here.
+
+Deliberate choices:
+
+* **stdlib only.** ``http.server`` + a thread per request is enough for a lab of
+  a few people, and a zero-dependency install matters more than throughput.
+* **one sqlite connection per request.** Connections are not shareable across
+  threads, and a request-scoped connection is simpler than a pool.
+* **writes are POST and explicit.** Reads are open; anything that spends compute
+  or changes state is a POST to a named route, so a proxy or token can gate it.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+import time
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .. import manifest as manifest_mod
+from .. import proposal as proposal_mod
+from .. import registry, report
+from ..plugin import load as load_plugin
+from .. import workspace as workspace_mod
+from .events import Bus
+from .queue import Queue
+from .worker import Runner
+
+
+class App:
+    """Long-lived state: the workspace, the bus, the queue, the worker."""
+
+    def __init__(self, root: Path, *, workers: int = 1, allow_write: bool = False,
+                 token: str = ""):
+        self.root = root
+        self.bus = Bus()
+        self.allow_write = allow_write
+        self.token = token
+
+        try:
+            self.workspace = workspace_mod.load(root)
+            self.members = [
+                {"name": m.name, "path": str(m.path), "ok": m.ok, "error": m.error,
+                 "plugin": m.project.plugin if m.ok else ""}
+                for m in self.workspace.members
+            ]
+            self.name = self.workspace.name
+        except manifest_mod.ManifestError:
+            project = manifest_mod.load(root)
+            self.workspace = None
+            self.members = [{"name": project.name, "path": str(project.root), "ok": True,
+                             "error": "", "plugin": project.plugin}]
+            self.name = project.name
+
+        self.runner = Runner(root, self.bus)
+        self.queue = Queue(self.runner, workers=workers,
+                           on_event=lambda kind, payload: self.bus.publish(kind, **payload))
+
+    # -------------------------------------------------- projects
+
+    def project(self, name: str) -> manifest_mod.Project:
+        if not name:
+            return self.first_project()
+        if self.workspace is not None:
+            member = self.workspace.get(name)
+            if member and member.ok:
+                return member.project
+        for m in self.members:
+            if m["name"] == name:
+                return manifest_mod.load(Path(m["path"]))
+        raise manifest_mod.ManifestError(f"unknown project {name!r}")
+
+    def first_project(self) -> manifest_mod.Project:
+        for m in self.members:
+            if m["ok"]:
+                return manifest_mod.load(Path(m["path"]))
+        raise manifest_mod.ManifestError("no usable project")
+
+    def project_name(self, name: str) -> str:
+        try:
+            return self.project(name).name
+        except manifest_mod.ManifestError:
+            return self.first_project().name
+
+    def conn(self, project: manifest_mod.Project):
+        return registry.connect(project.root / ".mi" / "index.sqlite")
+
+    # -------------------------------------------------- reads
+
+    def status(self, project_name: str = "") -> dict:
+        project = self.project(project_name)
+        with closing(self.conn(project)) as db:
+            records = db.execute("SELECT COUNT(*) c FROM records WHERE project=?",
+                                 (project.name,)).fetchone()["c"]
+            metrics = db.execute(
+                "SELECT COUNT(DISTINCT m.name) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                "WHERE r.project=?", (project.name,)).fetchone()["c"]
+            methods = [
+                {"method": r["method"], "metrics": r["c"]}
+                for r in db.execute(
+                    "SELECT m.method, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                    "WHERE r.project=? AND m.method != '' GROUP BY m.method ORDER BY c DESC",
+                    (project.name,))
+            ]
+        return {
+            "workspace": self.name,
+            "project": project.name,
+            "root": str(project.root),
+            "members": self.members,
+            "stages": sorted(project.stages),
+            "records": records,
+            "metrics": metrics,
+            "methods": methods,
+            "writable": self.allow_write,
+        }
+
+    def metrics(self, project_name: str = "") -> list[dict]:
+        project = self.project(project_name)
+        with closing(self.conn(project)) as db:
+            rows = db.execute(
+                "SELECT m.name, m.unit, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                "WHERE r.project=? GROUP BY m.name, m.unit ORDER BY c DESC",
+                (project.name,)).fetchall()
+        return [{"name": r["name"], "unit": r["unit"], "count": r["c"]} for r in rows]
+
+    def series(self, metric: str, project_name: str = "", method: str = "") -> dict:
+        project = self.project(project_name)
+        plugin = load_plugin(project.plugin)
+        with closing(self.conn(project)) as db:
+            rows = registry.series(db, metric, project.name, method or None)
+        return {
+            "metric": metric,
+            "method": method or None,
+            "rows": rows,
+            "grouped": report.group(rows, plugin),
+            "direction": plugin.better_label(metric),
+        }
+
+    def record(self, record_id: str, project_name: str = "") -> dict | None:
+        project = self.project(project_name)
+        with closing(self.conn(project)) as db:
+            return registry.record_detail(db, record_id)
+
+    def proposals(self, project_name: str = "") -> list[dict]:
+        project = self.project(project_name)
+        return [
+            {
+                "id": p.id, "title": p.title, "status": p.status, "metric": p.metric,
+                "predicted": p.predicted, "params": p.params, "rationale": p.rationale,
+                "proposed_by": p.proposed_by, "created_at": p.created_at,
+            }
+            for _path, p in proposal_mod.discover(project.root)
+        ]
+
+    # -------------------------------------------------- writes
+
+    def submit(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        stage_name = payload.get("stage") or ""
+        if not stage_name:
+            return {"error": "stage is required"}
+        stage = project.stage(stage_name)  # raises if unknown
+        params = payload.get("params") or {}
+        argv = runner_argv(project, stage, params)
+        job = self.queue.submit(project.name, stage_name, argv, params)
+        return job.as_dict()
+
+    def cancel(self, job_id: str) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server"}
+        return {"cancelled": self.queue.cancel(job_id)}
+
+    def proposals_promote(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        proposal = proposal_mod.set_status(project.root, payload["id"], payload["status"])
+        self.bus.publish("proposal.promoted", id=proposal.id, status=proposal.status)
+        return {"id": proposal.id, "status": proposal.status}
+
+
+def runner_argv(project, stage, params) -> list[str]:
+    from .. import runner
+    from .. import policy
+    fp = runner.fingerprint(project, stage, params, [])
+    verdict = policy.check(project, stage, fp, 1)
+    if not verdict.allowed:
+        raise PermissionError(verdict.reason)
+    return runner.build_argv(project, stage, project.targets[stage.target], params)
+
+
+def make_handler(app: App):
+    web_root = resources.files("mi").joinpath("web")
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "mi-harness"
+
+        def log_message(self, fmt, *args):
+            pass  # quiet; the event bus is the log
+
+        # ---------------------------------------------- helpers
+
+        def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, payload, status=200):
+            self._send(status, json.dumps(payload, ensure_ascii=False).encode(),
+                       "application/json; charset=utf-8")
+
+        def _authorized(self) -> bool:
+            if not app.token:
+                return True
+            header = self.headers.get("Authorization", "")
+            return header == f"Bearer {app.token}"
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not length:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                return {}
+
+        # ---------------------------------------------- routing
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            project = query.get("project", "")
+
+            try:
+                if path == "/api/status":
+                    return self._json(app.status(project))
+                if path == "/api/metrics":
+                    return self._json(app.metrics(project))
+                if path == "/api/series":
+                    metric = query.get("metric")
+                    if not metric:
+                        return self._json({"error": "metric is required"}, 400)
+                    return self._json(app.series(metric, project, query.get("method", "")))
+                if path == "/api/proposals":
+                    return self._json(app.proposals(project))
+                if path.startswith("/api/record/"):
+                    detail = app.record(path[len("/api/record/"):], project)
+                    return self._json(detail or {"error": "not found"},
+                                      200 if detail else 404)
+                if path == "/api/jobs":
+                    return self._json([j.as_dict() for j in app.queue.all()])
+                if path.startswith("/api/jobs/"):
+                    job = app.queue.get(path.rsplit("/", 1)[-1])
+                    return self._json(job.as_dict() if job else {"error": "not found"},
+                                      200 if job else 404)
+                if path == "/api/events":
+                    return self._sse(int(query.get("last_id", "0") or 0), query)
+            except manifest_mod.ManifestError as exc:
+                return self._json({"error": str(exc)}, 404)
+
+            self._static(path)
+
+        def do_POST(self):
+            if not self._authorized():
+                return self._json({"error": "unauthorized"}, 401)
+            path = urlparse(self.path).path
+            body = self._body()
+            try:
+                if path == "/api/jobs":
+                    return self._json(app.submit(body))
+                if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+                    job_id = path.split("/")[-2]
+                    return self._json(app.cancel(job_id))
+                if path == "/api/proposals/promote":
+                    return self._json(app.proposals_promote(body))
+            except manifest_mod.ManifestError as exc:
+                return self._json({"error": str(exc)}, 404)
+            except PermissionError as exc:
+                return self._json({"error": str(exc)}, 403)
+            except proposal_mod.ProposalError as exc:
+                return self._json({"error": str(exc)}, 422)
+            return self._json({"error": "not found"}, 404)
+
+        # ---------------------------------------------- SSE
+
+        def _sse(self, last_id: int, query: dict):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            sub = app.bus.subscribe(last_id)
+            try:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        event = next(sub)
+                    except StopIteration:
+                        break
+                    self.wfile.write(event.sse().encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                sub.close()
+
+        # ---------------------------------------------- static
+
+        def _static(self, path: str):
+            rel = "index.html" if path in ("", "/") else path.lstrip("/")
+            target = web_root.joinpath(*rel.split("/"))
+            try:
+                data = target.read_bytes()
+            except (FileNotFoundError, IsADirectoryError, ValueError):
+                return self._send(404, b"not found", "text/plain; charset=utf-8")
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript",):
+                ctype += "; charset=utf-8"
+            self._send(200, data, ctype)
+
+    return Handler
+
+
+def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8099,
+          workers: int = 1, allow_write: bool = False, token: str = "") -> None:
+    app = App(root, workers=workers, allow_write=allow_write, token=token)
+    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    mode = "read/write" if allow_write else "read-only"
+    print(f"mi serve {mode}: http://{host}:{port}/  ({app.name})")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print("  listening beyond loopback: put this behind an authenticating proxy,",
+              "or pass --token", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        app.queue.stop()
+        httpd.server_close()

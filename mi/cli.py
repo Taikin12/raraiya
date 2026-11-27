@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -166,215 +167,350 @@ def cmd_plugins(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    """Serve the read-only web UI plus a small JSON API.
+    """Run the resident server: API, events, and the viewer."""
+    from .server.http import serve
 
-    Read-only by construction: the only verbs are GET. Approving a proposal or
-    running a stage stays in the CLI, where the policy and confirmation live.
-    That keeps the browser from becoming a second, unaudited way to spend
-    compute.
-    """
-    import http.server
-    import json as _json
-    import threading
-    from contextlib import closing
-    from importlib import resources
-    from urllib.parse import urlparse, parse_qs
-
-    # Serving from a workspace root is the natural case, so fall back to the
-    # first usable member instead of demanding a mi.toml above the browser.
     try:
-        project = _project(args)
-        ws = None
+        root = _project(args).root
+        root = root.parent if (root.parent / "mi.workspace.toml").is_file() else root
     except manifest_mod.ManifestError:
-        ws_probe = workspace_mod.load()
-        usable = [m for m in ws_probe.members if m.ok]
-        if not usable:
-            raise
-        project = usable[0].project
-        ws = ws_probe
+        root = workspace_mod.find() or Path.cwd()
 
-    web_root = resources.files("mi").joinpath("web")
-    plugin = load_plugin(project.plugin)
+    serve(
+        root,
+        host=args.host,
+        port=args.port,
+        workers=args.workers,
+        allow_write=args.allow_write,
+        token=os.getenv("MI_SERVER_TOKEN", "") if args.token is None else args.token,
+    )
+    return 0
 
-    # A workspace, if there is one, lets the UI switch projects. It is optional:
-    # a single project is a workspace of one.
+
+def cmd_workspace(args) -> int:
     try:
-        ws = ws or workspace_mod.load()
-        members = [
-            {"name": m.name, "ok": m.ok, "error": m.error, "plugin": m.project.plugin if m.ok else ""}
-            for m in ws.members
-        ]
-        ws_name = ws.name
-    except manifest_mod.ManifestError:
-        members = [{"name": project.name, "ok": True, "error": "", "plugin": project.plugin}]
-        ws_name = project.name
-
-    def project_by_name(name: str):
-        """Resolve a project for an API request, defaulting to the served one."""
-        if not name or name == project.name:
-            return project, load_plugin(project.plugin)
-        for m in members:
-            if m["name"] == name and m["ok"]:
-                found = ws.get(name)
-                if found and found.ok:
-                    return found.project, load_plugin(found.project.plugin)
-        return project, load_plugin(project.plugin)
-
-    def conn_for(p):
-        return registry.connect(p.root / ".mi" / "index.sqlite")
-
-    # ThreadingHTTPServer handles each request in its own thread, and a sqlite3
-    # connection may only be used from the thread that created it, so every
-    # request opens its own (see conn_for / closing()).
-    def api_status(query: dict) -> dict:
-        which = (query.get("project") or [None])[0]
-        p, _ = project_by_name(which)
-        with closing(conn_for(p)) as conn:
-            records = conn.execute(
-                "SELECT COUNT(*) c FROM records WHERE project=?", (p.name,)
-            ).fetchone()["c"]
-            metrics = conn.execute(
-                "SELECT COUNT(DISTINCT m.name) c FROM metrics m JOIN records r ON r.id=m.record_id "
-                "WHERE r.project=?",
-                (p.name,),
-            ).fetchone()["c"]
-            methods = [
-                {"method": r["method"], "metrics": r["c"]}
-                for r in conn.execute(
-                    "SELECT m.method, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
-                    "WHERE r.project=? AND m.method != '' GROUP BY m.method ORDER BY c DESC",
-                    (p.name,),
-                )
-            ]
-        return {
-            "project": p.name,
-            "root": str(p.root),
-            "workspace": ws_name,
-            "members": members,
-            "stages": sorted(p.stages),
-            "records": records,
-            "metrics": metrics,
-            "methods": methods,
-        }
-
-    def api_metrics(query: dict) -> list[dict]:
-        which = (query.get("project") or [None])[0]
-        p, _ = project_by_name(which)
-        with closing(conn_for(p)) as conn:
-            rows = conn.execute(
-                "SELECT m.name, m.unit, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
-                "WHERE r.project=? GROUP BY m.name, m.unit ORDER BY c DESC",
-                (p.name,),
-            ).fetchall()
-        return [{"name": r["name"], "unit": r["unit"], "count": r["c"]} for r in rows]
-
-    def api_series(query: dict) -> dict:
-        name = (query.get("metric") or [None])[0]
-        if not name:
-            return {"error": "metric is required"}
-        method = (query.get("method") or [None])[0] or None
-        which = (query.get("project") or [None])[0]
-        p, plug = project_by_name(which)
-        with closing(conn_for(p)) as conn:
-            rows = registry.series(conn, name, p.name, method)
-        grouped = report.group(rows, plug)
-        return {
-            "metric": name,
-            "method": method,
-            "rows": rows,
-            "grouped": grouped,
-            "direction": plug.better_label(name),
-        }
-
-    def api_proposals(query: dict) -> list[dict]:
-        which = (query.get("project") or [None])[0]
-        p, _ = project_by_name(which)
-        return [
+        ws = workspace_mod.load(args.path)
+    except manifest_mod.ManifestError as exc:
+        print(f"{exc}", file=sys.stderr)
+        print("create one with: mi workspace init --name materials --members HER plating", file=sys.stderr)
+        return 1
+    payload = {
+        "workspace": ws.name,
+        "root": str(ws.root),
+        "members": [
             {
-                "id": prop.id, "title": prop.title, "status": prop.status, "metric": prop.metric,
-                "predicted": prop.predicted, "params": prop.params, "rationale": prop.rationale,
-                "proposed_by": prop.proposed_by, "created_at": prop.created_at,
+                "name": m.name,
+                "path": str(m.path),
+                "ok": m.ok,
+                "error": m.error,
+                "stages": sorted(m.project.stages) if m.project else [],
+                "plugin": m.project.plugin if m.project else "",
             }
-            for _path, prop in proposal_mod.discover(p.root)
-        ]
-
-    def api_record(record_id: str, query: dict) -> dict | None:
-        which = (query.get("project") or [None])[0]
-        p, _ = project_by_name(which)
-        with closing(conn_for(p)) as conn:
-            return registry.record_detail(conn, record_id)
-
-    routes = {
-        "/api/status": api_status,
-        "/api/metrics": api_metrics,
-        "/api/proposals": api_proposals,
+            for m in ws.members
+        ],
     }
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, fmt, *fargs):  # quieter than the default
-            if args.verbose:
-                super().log_message(fmt, *fargs)
+    def pretty(data):
+        print(f"{data['workspace']}  ({data['root']})")
+        for m in data["members"]:
+            if m["ok"]:
+                print(f"  ok    {m['name']:<14} plugin={m['plugin']:<10} stages={', '.join(m['stages'])}")
+            else:
+                print(f"  FAIL  {m['name']:<14} {m['error']}")
 
-        def _json(self, payload, status=200):
-            body = _json.dumps(payload, ensure_ascii=False, indent=2).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+    emit(payload, args.json, pretty)
+    return 0
 
-        def do_GET(self):
-            parsed = urlparse(self.path)
-            path = parsed.path
-            query = parse_qs(parsed.query)
 
-            if path == "/api/series":
-                return self._json(api_series(query))
-            if path.startswith("/api/record/"):
-                detail = api_record(path[len("/api/record/"):], query)
-                if detail is None:
-                    return self._json({"error": "not found"}, 404)
-                return self._json(detail)
-            if path in routes:
-                return self._json(routes[path](query))
+def cmd_workspace_init(args) -> int:
+    root = Path(args.path or ".").expanduser().resolve()
+    members = list(args.members or [])
+    path = workspace_mod.write(root, args.name or root.name, members)
+    print(f"wrote {path}")
+    for name in members:
+        member_dir = root / name
+        if (member_dir / "mi.toml").is_file():
+            print(f"  {name}: existing project")
+            continue
+        if args.create:
+            written = scaffold.create(member_dir, name, plugin=args.plugin)
+            print(f"  {name}: scaffolded ({len(written)} files)")
+        else:
+            print(f"  {name}: no mi.toml yet (use --create)")
+    return 0
 
-            rel = "index.html" if path in ("/", "") else path.lstrip("/")
-            target = web_root.joinpath(*rel.split("/"))
-            try:
-                data = target.read_bytes()
-            except (FileNotFoundError, IsADirectoryError, ValueError):
-                self.send_error(404, "not found")
-                return
-            ctype = {
-                ".html": "text/html; charset=utf-8",
-                ".css": "text/css; charset=utf-8",
-                ".js": "text/javascript; charset=utf-8",
-                ".svg": "image/svg+xml",
-                ".json": "application/json",
-            }.get(target.suffix, "application/octet-stream")
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
 
-    server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"mi serve: http://{args.host}:{args.port}/  ({ws_name} / {project.name})")
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        # Be explicit: this page has no authentication of its own. It is meant to
-        # sit behind a reverse proxy that terminates TLS and enforces access.
-        print(
-            f"  listening beyond loopback; put this behind an authenticating proxy "
-            f"(the viewer itself has no auth)",
-            file=sys.stderr,
-        )
+def cmd_new(args) -> int:
+    root = Path(args.path or args.name).expanduser().resolve()
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nstopped")
-    finally:
-        server.server_close()
+        written = scaffold.create(root, args.name, plugin=args.plugin, force=args.force)
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    emit(
+        {"project": args.name, "root": str(root), "files": [str(p) for p in written]},
+        args.json,
+        lambda d: print(f"created {d['project']} at {d['root']}\n  "
+                        + "\n  ".join(str(Path(f).relative_to(d["root"])) for f in d["files"])),
+    )
+    return 0
+
+
+def cmd_plugins(args) -> int:
+    """List the plugins the harness can load."""
+    from importlib import resources
+
+    bundled = []
+    base = resources.files("mi").joinpath("plugins")
+    for entry in sorted(p.name for p in base.iterdir() if p.name.endswith(".py")):
+        if entry == "__init__.py":
+            continue
+        plugin = load_plugin(entry[:-3])
+        bundled.append({
+            "name": plugin.name,
+            "source": "builtin",
+            "better": plugin.better,
+            "references": sorted(getattr(plugin, "references", set())),
+        })
+
+    external = []
+    for path in args.path or []:
+        directory = Path(path).expanduser()
+        if not directory.is_dir():
+            continue
+        for file in sorted(directory.glob("*.py")):
+            if file.name.startswith("_"):
+                continue
+            import os
+            os.environ["MI_PLUGIN_PATH"] = str(directory)
+            plugin = load_plugin(file.stem)
+            external.append({"name": plugin.name, "source": str(file), "better": plugin.better})
+
+    payload = bundled + external
+    def pretty(rows):
+        for r in rows:
+            print(f"{r['name']:<14} {r['source']}")
+            if r.get("better"):
+                print(f"  better: {r['better']}")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_workspace(args) -> int:
+    try:
+        ws = workspace_mod.load(args.path)
+    except manifest_mod.ManifestError as exc:
+        print(f"{exc}", file=sys.stderr)
+        print("create one with: mi workspace init --name materials --members HER plating", file=sys.stderr)
+        return 1
+    payload = {
+        "workspace": ws.name,
+        "root": str(ws.root),
+        "members": [
+            {
+                "name": m.name,
+                "path": str(m.path),
+                "ok": m.ok,
+                "error": m.error,
+                "stages": sorted(m.project.stages) if m.project else [],
+                "plugin": m.project.plugin if m.project else "",
+            }
+            for m in ws.members
+        ],
+    }
+
+    def pretty(data):
+        print(f"{data['workspace']}  ({data['root']})")
+        for m in data["members"]:
+            if m["ok"]:
+                print(f"  ok    {m['name']:<14} plugin={m['plugin']:<10} stages={', '.join(m['stages'])}")
+            else:
+                print(f"  FAIL  {m['name']:<14} {m['error']}")
+
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_workspace_init(args) -> int:
+    root = Path(args.path or ".").expanduser().resolve()
+    members = list(args.members or [])
+    path = workspace_mod.write(root, args.name or root.name, members)
+    print(f"wrote {path}")
+    for name in members:
+        member_dir = root / name
+        if (member_dir / "mi.toml").is_file():
+            print(f"  {name}: existing project")
+            continue
+        if args.create:
+            written = scaffold.create(member_dir, name, plugin=args.plugin)
+            print(f"  {name}: scaffolded ({len(written)} files)")
+        else:
+            print(f"  {name}: no mi.toml yet (use --create)")
+    return 0
+
+
+def cmd_new(args) -> int:
+    root = Path(args.path or args.name).expanduser().resolve()
+    try:
+        written = scaffold.create(root, args.name, plugin=args.plugin, force=args.force)
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    emit(
+        {"project": args.name, "root": str(root), "files": [str(p) for p in written]},
+        args.json,
+        lambda d: print(f"created {d['project']} at {d['root']}\n  "
+                        + "\n  ".join(str(Path(f).relative_to(d["root"])) for f in d["files"])),
+    )
+    return 0
+
+
+def cmd_plugins(args) -> int:
+    """List the plugins the harness can load."""
+    from importlib import resources
+
+    bundled = []
+    base = resources.files("mi").joinpath("plugins")
+    for entry in sorted(p.name for p in base.iterdir() if p.name.endswith(".py")):
+        if entry == "__init__.py":
+            continue
+        plugin = load_plugin(entry[:-3])
+        bundled.append({
+            "name": plugin.name,
+            "source": "builtin",
+            "better": plugin.better,
+            "references": sorted(getattr(plugin, "references", set())),
+        })
+
+    external = []
+    for path in args.path or []:
+        directory = Path(path).expanduser()
+        if not directory.is_dir():
+            continue
+        for file in sorted(directory.glob("*.py")):
+            if file.name.startswith("_"):
+                continue
+            import os
+            os.environ["MI_PLUGIN_PATH"] = str(directory)
+            plugin = load_plugin(file.stem)
+            external.append({"name": plugin.name, "source": str(file), "better": plugin.better})
+
+    payload = bundled + external
+    def pretty(rows):
+        for r in rows:
+            print(f"{r['name']:<14} {r['source']}")
+            if r.get("better"):
+                print(f"  better: {r['better']}")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_workspace(args) -> int:
+    try:
+        ws = workspace_mod.load(args.path)
+    except manifest_mod.ManifestError as exc:
+        print(f"{exc}", file=sys.stderr)
+        print("create one with: mi workspace init --name materials --members HER plating", file=sys.stderr)
+        return 1
+    payload = {
+        "workspace": ws.name,
+        "root": str(ws.root),
+        "members": [
+            {
+                "name": m.name,
+                "path": str(m.path),
+                "ok": m.ok,
+                "error": m.error,
+                "stages": sorted(m.project.stages) if m.project else [],
+                "plugin": m.project.plugin if m.project else "",
+            }
+            for m in ws.members
+        ],
+    }
+
+    def pretty(data):
+        print(f"{data['workspace']}  ({data['root']})")
+        for m in data["members"]:
+            if m["ok"]:
+                print(f"  ok    {m['name']:<14} plugin={m['plugin']:<10} stages={', '.join(m['stages'])}")
+            else:
+                print(f"  FAIL  {m['name']:<14} {m['error']}")
+
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_workspace_init(args) -> int:
+    root = Path(args.path or ".").expanduser().resolve()
+    members = list(args.members or [])
+    path = workspace_mod.write(root, args.name or root.name, members)
+    print(f"wrote {path}")
+    for name in members:
+        member_dir = root / name
+        if (member_dir / "mi.toml").is_file():
+            print(f"  {name}: existing project")
+            continue
+        if args.create:
+            written = scaffold.create(member_dir, name, plugin=args.plugin)
+            print(f"  {name}: scaffolded ({len(written)} files)")
+        else:
+            print(f"  {name}: no mi.toml yet (use --create)")
+    return 0
+
+
+def cmd_new(args) -> int:
+    root = Path(args.path or args.name).expanduser().resolve()
+    try:
+        written = scaffold.create(root, args.name, plugin=args.plugin, force=args.force)
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    emit(
+        {"project": args.name, "root": str(root), "files": [str(p) for p in written]},
+        args.json,
+        lambda d: print(f"created {d['project']} at {d['root']}\n  "
+                        + "\n  ".join(str(Path(f).relative_to(d["root"])) for f in d["files"])),
+    )
+    return 0
+
+
+def cmd_plugins(args) -> int:
+    """List the plugins the harness can load."""
+    from importlib import resources
+
+    bundled = []
+    base = resources.files("mi").joinpath("plugins")
+    for entry in sorted(p.name for p in base.iterdir() if p.name.endswith(".py")):
+        if entry == "__init__.py":
+            continue
+        plugin = load_plugin(entry[:-3])
+        bundled.append({
+            "name": plugin.name,
+            "source": "builtin",
+            "better": plugin.better,
+            "references": sorted(getattr(plugin, "references", set())),
+        })
+
+    external = []
+    for path in args.path or []:
+        directory = Path(path).expanduser()
+        if not directory.is_dir():
+            continue
+        for file in sorted(directory.glob("*.py")):
+            if file.name.startswith("_"):
+                continue
+            import os
+            os.environ["MI_PLUGIN_PATH"] = str(directory)
+            plugin = load_plugin(file.stem)
+            external.append({"name": plugin.name, "source": str(file), "better": plugin.better})
+
+    payload = bundled + external
+    def pretty(rows):
+        for r in rows:
+            print(f"{r['name']:<14} {r['source']}")
+            if r.get("better"):
+                print(f"  better: {r['better']}")
+    emit(payload, args.json, pretty)
     return 0
 
 
@@ -896,9 +1032,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--path", action="append", help="extra directory of plugins")
     s.set_defaults(func=cmd_plugins)
 
-    s = sub.add_parser("serve", help="serve the read-only web UI")
+    s = sub.add_parser("serve", help="run the resident server (API + viewer)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8099)
+    s.add_argument("--workers", type=int, default=1,
+                   help="concurrent stage executions (keep at 1 for one GPU)")
+    s.add_argument("--allow-write", action="store_true",
+                   help="permit POST /api/jobs and proposal promotion from the browser")
+    s.add_argument("--token", default=None,
+                   help="require this bearer token for writes (default: $MI_SERVER_TOKEN)")
     s.add_argument("--verbose", action="store_true")
     s.set_defaults(func=cmd_serve)
 

@@ -28,6 +28,7 @@ include = ["mi*"]
 
 [tool.setuptools.package-data]
 mi = ["web/*", "web/vendor/dads/*"]
+# mi.server is a package (directory) so it is included by find; nothing extra.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
