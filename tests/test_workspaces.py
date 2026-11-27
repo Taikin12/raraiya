@@ -204,3 +204,61 @@ def test_open_any_folder_then_switch_back(two_roots, tmp_path):
         assert app.active_root.kind == "workspace"
     finally:
         app.queue.stop()
+
+
+def test_actor_is_recorded_on_a_job(two_roots):
+    from mi.server.http import App
+    import time
+    app = App(roots=[two_roots / "lab-a"], allow_write=True, actor="taikin")
+    try:
+        job = app.queue.submit("lab-a-one", "run", ["true"], {}, actor="naoko")
+        assert job.actor == "naoko"
+        assert job.as_dict()["actor"] == "naoko"
+    finally:
+        app.queue.stop()
+
+
+def test_status_reports_the_server_actor(two_roots):
+    from mi.server.http import App
+    app = App(roots=[two_roots / "lab-a"], allow_write=True, actor="taikin")
+    try:
+        assert app.status()["actor"] == {"name": "taikin", "source": "explicit"}
+    finally:
+        app.queue.stop()
+
+
+def test_note_author_defaults_to_the_actor(two_roots):
+    from mi.server.http import App
+    app = App(roots=[two_roots / "lab-a"], allow_write=True)
+    try:
+        note = app.create_note({"project": "lab-a-one", "title": "t", "body": "b"}, actor="sato")
+        assert note["author"] == "sato"
+    finally:
+        app.queue.stop()
+
+
+def test_proposal_records_who_decided(two_roots):
+    from mi import proposal as P
+    from mi.server.http import App
+    app = App(roots=[two_roots / "lab-a"], allow_write=True)
+    try:
+        project = app.project("lab-a-one")
+        prop = P.Proposal(project=project.name, id="p1", title="t", rationale="")
+        P.write(project.root, prop)
+        result = app.proposals_promote({"project": "lab-a-one", "id": "p1", "status": "approved"}, actor="suzuki")
+        assert result["status"] == "approved"
+        saved = P.load(project.root, "p1")
+        assert saved.approved_by == "suzuki"
+    finally:
+        app.queue.stop()
+
+
+def test_first_decision_is_kept(two_roots):
+    """Re-approving after a rejection must not erase who said no first."""
+    from mi import proposal as P
+    project_root = two_roots / "lab-a" / "one"
+    prop = P.Proposal(project="one", id="p2", title="t", rationale="")
+    P.write(project_root, prop)
+    P.set_status(project_root, "p2", "rejected", actor="sato")
+    P.set_status(project_root, "p2", "approved", actor="taikin")
+    assert P.load(project_root, "p2").approved_by == "sato"

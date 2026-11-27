@@ -47,6 +47,11 @@ def _db(project):
     return registry.connect(project.root / ".mi" / "index.sqlite")
 
 
+def _actor(args) -> str:
+    from .identity import resolve
+    return resolve(explicit=getattr(args, "actor", "") or "").name
+
+
 def emit(obj, as_json: bool, pretty_fn=None) -> None:
     if as_json:
         print(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
@@ -907,7 +912,7 @@ def cmd_promote(args) -> int:
         print(f"invalid status; expected one of {proposal_mod.STATUSES}", file=sys.stderr)
         return 1
     try:
-        prop = proposal_mod.set_status(project.root, args.id, args.status)
+        prop = proposal_mod.set_status(project.root, args.id, args.status, actor=_actor(args))
     except proposal_mod.ProposalError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -930,7 +935,7 @@ def cmd_note(args) -> int:
 
     if args.new:
         note = notes_mod.create(project.root, args.new, body=args.body or "",
-                                author=args.author or "human")
+                                author=args.author or _actor(args))
         emit(note.as_dict(), args.json, lambda n: print(f"created notes/{n['id']}.md"))
         return 0
 
@@ -995,6 +1000,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-C", "--project", help="project root (default: search upward for mi.toml)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--member", metavar="NAME", nargs="?", help=argparse.SUPPRESS)
+    p.add_argument("--actor", default="", metavar="NAME",
+                   help="who is doing this (default: $MI_ACTOR, then the OS user)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("status", help="project summary")

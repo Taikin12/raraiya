@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import manifest as manifest_mod
 from .. import config as config_mod
+from .. import identity as identity_mod
 from .. import notes as notes_mod
 from .. import proposal as proposal_mod
 from .. import registry, report
@@ -45,8 +46,11 @@ class App:
 
     def __init__(self, root: Path | None = None, *, roots: list[Path] | None = None,
                  workers: int = 1, allow_write: bool = False, token: str = "",
-                 agent=None):
+                 agent=None, actor: str = ""):
         self.bus = Bus()
+        #: who owns actions that have no request behind them (queue worker,
+        #: agent). Requests pass their own actor through.
+        self.actor = identity_mod.resolve(explicit=actor)
         self.allow_write = allow_write
         self.token = token
         self.agent = agent
@@ -192,16 +196,16 @@ class App:
                 payload["rendered"] = notes_mod.resolve(note.body, db, project.name, plugin)
         return payload
 
-    def create_note(self, payload: dict) -> dict:
+    def create_note(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         title = (payload.get("title") or "").strip()
         if not title:
             return {"error": "title is required"}
+        who = payload.get("author") or actor or self.actor.name
         note = notes_mod.create(project.root, title, body=payload.get("body", ""),
-                                author=payload.get("author", "human"),
-                                note_id=payload.get("id"))
+                                author=who, note_id=payload.get("id"))
         self.bus.publish("note.created", project=project.name, id=note.path.stem)
         return note.as_dict()
 
@@ -319,7 +323,7 @@ class App:
 
     # -------------------------------------------------- reads
 
-    def status(self, project_name: str = "", root_id: str = "") -> dict:
+    def status(self, project_name: str = "", root_id: str = "", actor=None) -> dict:
         project = self.project(project_name, root_id)
         with closing(self.conn(project)) as db:
             records = db.execute("SELECT COUNT(*) c FROM records WHERE project=?",
@@ -345,6 +349,7 @@ class App:
             "metrics": metrics,
             "methods": methods,
             "writable": self.allow_write,
+            "actor": (actor.as_dict() if actor is not None else self.actor.as_dict()),
         }
 
     def metrics(self, project_name: str = "", root_id: str = "") -> list[dict]:
@@ -387,7 +392,7 @@ class App:
 
     # -------------------------------------------------- writes
 
-    def submit(self, payload: dict) -> dict:
+    def submit(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
@@ -398,7 +403,8 @@ class App:
         params = payload.get("params") or {}
         argv = runner_argv(project, stage, params)
         job = self.queue.submit(project.name, stage_name, argv, params,
-                                workspace=self.active_root.id)
+                                workspace=self.active_root.id,
+                                actor=actor or self.actor.name)
         return job.as_dict()
 
     def cancel(self, job_id: str) -> dict:
@@ -406,11 +412,14 @@ class App:
             return {"error": "read-only server"}
         return {"cancelled": self.queue.cancel(job_id)}
 
-    def proposals_promote(self, payload: dict) -> dict:
+    def proposals_promote(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
         project = self.project(payload.get("project", ""))
-        proposal = proposal_mod.set_status(project.root, payload["id"], payload["status"])
+        proposal = proposal_mod.set_status(
+            project.root, payload["id"], payload["status"],
+            actor=actor or self.actor.name,
+        )
         self.bus.publish("proposal.promoted", id=proposal.id, status=proposal.status)
         return {"id": proposal.id, "status": proposal.status}
 
@@ -470,6 +479,14 @@ def make_handler(app: App):
             header = self.headers.get("Authorization", "")
             return header == f"Bearer {app.token}"
 
+        def _identity(self):
+            return identity_mod.resolve(
+                headers={k: self.headers.get(k) for k in identity_mod.PROXY_HEADERS},
+            )
+
+        def _actor(self) -> str:
+            return self._identity().name
+
         def _body(self) -> dict:
             length = int(self.headers.get("Content-Length") or 0)
             if not length:
@@ -490,7 +507,7 @@ def make_handler(app: App):
 
             try:
                 if path == "/api/status":
-                    return self._json(app.status(project, root_id))
+                    return self._json(app.status(project, root_id, self._identity()))
                 if path == "/api/metrics":
                     return self._json(app.metrics(project, root_id))
                 if path == "/api/series":
@@ -558,7 +575,7 @@ def make_handler(app: App):
                 if path == "/api/settings":
                     return self._json(app.save_settings(body))
                 if path == "/api/notes":
-                    return self._json(app.create_note(body))
+                    return self._json(app.create_note(body, self._actor()))
                 if path.startswith("/api/notes/"):
                     return self._json(app.save_note(unquote(path[len("/api/notes/"):]), body))
                 if path == "/api/workspace/members":
@@ -566,14 +583,14 @@ def make_handler(app: App):
                 if path == "/api/chat":
                     return self._json(app.chat(body))
                 if path == "/api/jobs":
-                    return self._json(app.submit(body))
+                    return self._json(app.submit(body, self._actor()))
                 if path.startswith("/api/jobs/") and path.endswith("/cancel"):
                     job_id = path.split("/")[-2]
                     return self._json(app.cancel(job_id))
                 if path.startswith("/api/workspace/members/") and path.endswith("/remove"):
                     return self._json(app.remove_member({"name": unquote(path.split("/")[-2])}))
                 if path == "/api/proposals/promote":
-                    return self._json(app.proposals_promote(body))
+                    return self._json(app.proposals_promote(body, self._actor()))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:

@@ -131,7 +131,8 @@ def fingerprint(project: Project, stage: Stage, params: dict, inputs: list[Path]
 
 
 def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
-        inputs: list[Path] | None = None, skip_existing: bool = True) -> ExecResult:
+        inputs: list[Path] | None = None, skip_existing: bool = True,
+        actor: str = "") -> ExecResult:
     target = project.targets[stage.target]
     fp = fingerprint(project, stage, params, inputs or [])
     exec_id = make_exec_id(stage.name, fp)
@@ -171,6 +172,7 @@ def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
         "started_at": started,
         "finished_at": finished,
         "git": git_rev(project.root),
+        "actor": actor or _default_actor(),
         "log": str(log_path.relative_to(project.root)),
         "python": sys.version.split()[0],
         "host": os.uname().nodename,
@@ -194,6 +196,11 @@ def _find_success(project: Project, stage: str, fp: str) -> Path | None:
         if data.get("stage") == stage and data.get("fingerprint") == fp and data.get("exit_code") == 0:
             return candidate
     return None
+
+
+def _default_actor() -> str:
+    from .identity import resolve
+    return resolve().name
 
 
 def tail(path: Path, lines: int = 20) -> str:

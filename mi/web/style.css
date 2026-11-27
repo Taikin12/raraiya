@@ -396,3 +396,11 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
 .pick-item .tag { margin-left: auto; }
 .picker-actions { display: flex; align-items: center; gap: 10px; }
 .picker-actions .dim { flex: 1; }
+
+.actor {
+  flex: 0 0 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 11px; color: var(--fg);
+  background: var(--accent-soft); border: 1px solid var(--line);
+  border-radius: 999px; padding: 0 8px;
+}
+.actor[data-known="false"] { background: var(--panel); color: var(--dim); }

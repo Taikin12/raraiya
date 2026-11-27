@@ -76,6 +76,8 @@ class Record:
     stage: str = ""
     status: str = "ok"
     notes: str = ""
+    #: who produced the execution this record came from; "" when unknown
+    actor: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -85,6 +87,7 @@ class Record:
             "stage": self.stage,
             "exec": self.exec_id,
             "status": self.status,
+            **({"actor": self.actor} if self.actor else {}),
             "params": self.params,
             "metrics": [m.as_dict() for m in self.metrics],
             "artifacts": self.artifacts,
@@ -141,6 +144,7 @@ def validate(data: dict) -> Record:
         exec_id=str(data.get("exec") or ""),
         stage=str(data.get("stage") or ""),
         status=str(data.get("status") or "ok"),
+        actor=str(data.get("actor") or ""),
         notes=str(data.get("notes") or ""),
     )
 

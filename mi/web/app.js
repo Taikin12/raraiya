@@ -93,6 +93,11 @@ async function loadProject(name) {
   }
   $("#status-line").textContent =
     `${status.records} records · ${status.metrics} metrics${status.writable ? "" : " · 読み取り専用"}`;
+  const actor = status.actor || {};
+  const el = $("#actor");
+  el.textContent = actor.name || "unknown";
+  el.dataset.known = String((actor.name || "unknown") !== "unknown");
+  el.title = `操作している人: ${actor.name || "unknown"}（${actor.source || "?"}）`;
   document.title = `${status.project} — Cairn`;
 }
 

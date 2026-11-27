@@ -39,7 +39,8 @@ class Runner:
         params = dict(job.params)
 
         with self._lock:  # one heavy run at a time, belt and braces
-            result = runner.run(project, stage, params, skip_existing=False)
+            result = runner.run(project, stage, params, skip_existing=False,
+                                actor=job.actor)
 
         if result.skipped:
             self.bus.publish("job.skipped", id=job.id, exec=result.exec_id)

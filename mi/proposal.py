@@ -37,6 +37,7 @@ class Proposal:
     metric: str = ""
     kind: str = "bo"
     proposed_by: str = "human"
+    approved_by: str = ""
     model: str = ""
     status: str = "proposed"
     created_at: str = ""
@@ -54,6 +55,7 @@ class Proposal:
             "metric": self.metric,
             "kind": self.kind,
             "proposed_by": self.proposed_by,
+            **({"approved_by": self.approved_by} if self.approved_by else {}),
             "model": self.model,
             "status": self.status,
             "created_at": self.created_at or _now(),
@@ -110,12 +112,16 @@ def load(project_root: Path, proposal_id: str) -> Proposal | None:
     return validate(json.loads(path.read_text()))
 
 
-def set_status(project_root: Path, proposal_id: str, status: str) -> Proposal:
+def set_status(project_root: Path, proposal_id: str, status: str, *, actor: str = "") -> Proposal:
     proposal = load(project_root, proposal_id)
     if proposal is None:
         raise ProposalError(f"no such proposal: {proposal_id}")
     if status not in STATUSES:
         raise ProposalError(f"invalid status {status!r}; expected one of {STATUSES}")
     proposal.status = status
+    if status in ("approved", "rejected") and actor:
+        # Keep the *first* decision: re-approving after a rejection should not
+        # erase who originally said no.
+        proposal.approved_by = proposal.approved_by or actor
     write(project_root, proposal)
     return proposal

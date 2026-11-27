@@ -154,6 +154,30 @@ Set `plugin = "plating"` in `mi.toml` and it is picked up from `<project>/plugin
 without installing anything. A project plugin shadows a bundled one of the same
 name, so you can fork `her` locally instead of patching the harness.
 
+## Who did it
+
+Attribution, not authentication. A computed number with no owner is a number
+nobody can ask about, so every execution, note and decision records who:
+
+```console
+$ mi status --json | jq .actor
+{"name": "naoko@example.jp", "source": "header"}
+```
+
+The name comes from, in order: an explicit `--actor` flag, a reverse-proxy
+identity header (Cloudflare Access, Authentik, `X-Auth-Request-User`, …),
+`MI_ACTOR`, then the OS user. If none applies the answer is `unknown`, which is
+honest; a plausible wrong name would be worse.
+
+There is no login screen and no password store, deliberately: authentication is
+already handled by the proxy in front (Cloudflare Access for the hosted viewer).
+Cairn's job is to make sure the record says whose it is.
+
+Chains that carry the actor: `POST /api/jobs` → job → `exec.json` and the
+records it produces; `POST /api/notes` → the note's `著者`; proposal promotion →
+`approved_by` (the *first* decision is kept, so a later re-approval does not
+erase who rejected it).
+
 ## Workspaces: open a folder, switch, come back
 
 Like an editor. The sidebar header opens a folder picker: navigate to any
