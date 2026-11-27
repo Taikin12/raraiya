@@ -163,6 +163,14 @@ class Client:
 
     # -------------------------------------------------- events
 
+    def events_last_id(self) -> int:
+        """The id of the newest event, so a watcher can start from now."""
+        try:
+            data = self.get("/api/events/last-id")
+            return int(data.get("last_id", 0))
+        except (ServerError, TypeError, ValueError):
+            return 0
+
     def events(self, last_id: int = 0):
         """Yield events from the SSE stream.
 

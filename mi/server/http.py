@@ -668,6 +668,8 @@ def make_handler(app: App):
                     job = app.queue.get(unquote(path.rsplit("/", 1)[-1]))
                     return self._json(job.as_dict() if job else {"error": "not found"},
                                       200 if job else 404)
+                if path == "/api/events/last-id":
+                    return self._json({"last_id": app.bus.last_id})
                 if path == "/api/events":
                     return self._sse(int(query.get("last_id", "0") or 0), query)
             except manifest_mod.ManifestError as exc:

@@ -200,7 +200,7 @@ def cmd_jobs(args) -> int:
         )
         emit(job, args.json, lambda j: print(f"submitted {j.get('id')} ({j.get('stage')})"))
         return 0
-    if args.watch:
+    if args.watch is not None:
         return _watch_job(client, args)
     jobs = client.jobs()
     def pretty(rows):
@@ -217,16 +217,39 @@ def cmd_jobs(args) -> int:
 
 
 def _watch_job(client, args) -> int:
-    """Follow a job to completion using the event stream."""
-    seen = 0
-    for event in client.events():
-        seen = max(seen, int(event.get("id", 0)))
+    """Follow a job to completion, printing only new log lines.
+
+    The server sends the log *snapshot* with each event (so a reconnecting client
+    can rebuild it), which means printing the payload verbatim would repeat every
+    earlier line. Track how many lines were printed per job and show the rest.
+    """
+    printed: dict[str, int] = {}
+    # Start from "now": replaying the whole history would immediately report an
+    # older job as the one we were waiting for.
+    last_id = client.events_last_id()
+    for event in client.events(last_id=last_id):
         payload = event.get("payload") or {}
-        if event.get("kind") == "job.log":
-            for line in payload.get("log") or []:
+        job_id = payload.get("id") or ""
+        kind = event.get("kind")
+
+        if kind == "job.log":
+            lines = payload.get("log") or []
+            already = printed.get(job_id, 0)
+            for line in lines[already:]:
                 print(line)
-        if event.get("kind") == "job.finished" and (not args.watch or payload.get("id") == args.watch):
-            print(f"{payload.get('id')}: {payload.get('status')}")
+            printed[job_id] = len(lines)
+
+        elif kind == "job.heartbeat":
+            # A quiet job should still look alive.
+            print(f"  … {payload.get('elapsed', 0)}s", file=sys.stderr)
+
+        elif kind == "job.cancelled":
+            print(f"{job_id}: cancelled", file=sys.stderr)
+
+        elif kind == "job.finished":
+            if args.watch and job_id != args.watch:
+                continue
+            print(f"{job_id}: {payload.get('status')} (exit {payload.get('exit_code')})")
             return 0 if payload.get("exit_code") == 0 else 1
     return 0
 

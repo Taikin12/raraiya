@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.7.2] - Wave 1.3: the worker publishes while the job runs
+
+The worker used to run a stage to completion and then publish the last 40 lines.
+That is fine for a script and wrong for a console: the job pane was empty for
+thirteen minutes and then showed a wall of text.
+
+Now it uses `runner.start` plus a polling loop:
+
+- `job.log` carries the log snapshot each tick, so `mi jobs --watch` and the
+  viewer stream live;
+- `job.heartbeat` every 5s, so a quiet job still looks alive and a stalled one is
+  visible (which is what the watchdog will key on);
+- the in-memory log is bounded at 2000 lines and each event carries at most
+  16k characters — the file on disk remains the full record;
+- `job.finished` reports the real exit code and the exec id.
+
+Cancellation now works on a *running* job: `queue.cancel` flags it and the worker
+owns the stopping, because it is the only place holding the Execution. A queued
+job is still cancelled outright.
+
+Fixed while wiring the CLI to it:
+- `mi jobs --watch` printed `(no jobs)`: `--watch` takes an optional id, so with
+  no value it was `""` and falsy. Now checked with `is not None`.
+- Watching replayed the whole event history and immediately "finished" on an
+  older job. A watcher starts from the newest id
+  (`GET /api/events/last-id`).
+- Each event carries the log snapshot (good for reconnects), so the CLI tracks
+  how many lines it has printed per job instead of dumping the payload.
+
+235 tests, including live-log, heartbeat, cancel-while-running, and
+no-duplicate-lines.
+
 ## [0.7.1] - Wave 1.2: remote nodes
 
 ### Compute nodes
