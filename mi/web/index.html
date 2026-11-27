@@ -150,13 +150,14 @@
   <aside class="chat" id="chat" aria-label="AI アシスタント">
     <div class="chat-head">
       <span>アシスタント</span>
-      <span class="chat-badge" id="chat-model">Pi</span>
+      <span class="chat-badge" id="chat-model" data-on="false">未接続</span>
     </div>
     <div class="chat-log" id="chat-log" aria-live="polite"></div>
     <form class="chat-form" id="chat-form">
       <textarea id="chat-input" rows="2" placeholder="何をしますか（例: NiMo の dG_OH を見せて）"></textarea>
       <div class="chat-actions">
-        <button type="submit" class="btn primary">送信</button>
+        <button type="button" class="btn" id="chat-abort" hidden>中断</button>
+        <button type="submit" class="btn primary" id="chat-send">送信</button>
       </div>
     </form>
   </aside>

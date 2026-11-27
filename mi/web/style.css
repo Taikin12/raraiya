@@ -404,3 +404,10 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   border-radius: 999px; padding: 0 8px;
 }
 .actor[data-known="false"] { background: var(--panel); color: var(--dim); }
+
+.chat-badge[data-on="true"] { color: var(--color-semantic-success-1); border-color: currentColor; }
+.msg.approval .body { border-color: var(--accent); background: var(--accent-soft); }
+.approval-message { margin: 6px 0 8px; white-space: pre-wrap; }
+.approval-options { display: flex; gap: 6px; flex-wrap: wrap; }
+.msg.tool .body { color: var(--dim); }
+#chat-input:disabled { opacity: .6; }

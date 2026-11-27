@@ -54,6 +54,8 @@ class App:
         self.allow_write = allow_write
         self.token = token
         self.agent = agent
+        if agent is not None and hasattr(agent, "attach"):
+            agent.attach(self.bus)
 
         paths = list(roots or ([root] if root is not None else []))
         if not paths:
@@ -295,30 +297,68 @@ class App:
     # -------------------------------------------------- chat
 
     def chat(self, payload: dict) -> dict:
-        """Relay a message to an agent, or explain that none is configured.
+        """Start an agent run. Progress arrives on the event stream.
 
-        Pretending to be an assistant is worse than saying "not wired": a fake
-        reply that looks plausible is exactly the failure mode this whole tool
-        exists to prevent. So without an agent, the endpoint answers with what it
-        *can* do (the read-only API) and how to connect one.
+        Pretending to be an assistant is worse than saying "not wired": a
+        plausible fake reply is exactly the failure this tool exists to prevent.
+        So without an agent the endpoint says so, and without an answer it says
+        that too.
         """
         message = (payload or {}).get("message", "").strip()
         if not message:
             return {"error": "message is required"}
-        project = (payload or {}).get("project") or ""
-        agent = self.agent
-        if agent is None:
+        if self.agent is None:
             return {
-                "reply": None,
                 "error": (
-                    "エージェントが未接続です。`mi serve --agent 'pi --mode rpc'` のように"
-                    "起動すると、この欄から Pi に依頼できます。\n"
-                    "接続していない間も、CLI からは同じ操作ができます："
-                    "mi records / mi propose / mi run。"
-                ),
-                "actions": [f"project={self.project_name(project)}"],
+                    "エージェントが未接続です。`mi serve --agent 'pi --mode rpc'` で起動すると"
+                    "この欄から Pi に依頼できます。接続していない間も CLI からは同じ操作が"
+                    "できます（mi records / mi propose / mi run）。"
+                )
             }
-        return agent.send(message, project=self.project_name(project))
+        # The agent inherits the active project so its tools act on what the
+        # user is looking at, not on whatever the process started in.
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
+        self._announce_context(project)
+        return self.agent.prompt(message)
+
+    def _announce_context(self, project: manifest_mod.Project) -> None:
+        """Tell the agent which project the user is looking at, once per switch."""
+        if self.agent is None:
+            return
+        marker = f"{self.active_root.id}:{project.name}"
+        if getattr(self, "_context_marker", "") == marker:
+            return
+        self._context_marker = marker
+        try:
+            self.agent.prompt(
+                f"[context] いま {project.name}（{project.root}）を開いています。"
+                f"ワークスペースは {self.active_root.name}。この前提で作業してください。"
+            )
+        except Exception:  # noqa: BLE001 - context is best-effort
+            pass
+
+    def chat_status(self) -> dict:
+        if self.agent is None:
+            return {"connected": False, "command": "", "streaming": False,
+                    "pending_approvals": 0, "error": ""}
+        return self.agent.status()
+
+    def chat_answer(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        if self.agent is None:
+            return {"error": "no agent attached"}
+        ok = self.agent.answer(
+            payload.get("id", ""),
+            confirmed=payload.get("confirmed"),
+            value=payload.get("value"),
+        )
+        return {"ok": ok}
+
+    def chat_abort(self) -> dict:
+        if self.agent is None:
+            return {"error": "no agent attached"}
+        return self.agent.abort()
 
     def save_file(self, payload: dict) -> dict:
         if not self.allow_write:
@@ -539,6 +579,8 @@ def make_handler(app: App):
                     return self._json(app.browse(query.get("path", "")))
                 if path == "/api/settings":
                     return self._json(app.settings(project, root_id))
+                if path == "/api/chat":
+                    return self._json(app.chat_status())
                 if path == "/api/notes":
                     return self._json(app.notes(project, root_id))
                 if path.startswith("/api/notes/"):
@@ -594,6 +636,10 @@ def make_handler(app: App):
                     return self._json(app.add_member(body))
                 if path == "/api/chat":
                     return self._json(app.chat(body))
+                if path == "/api/chat/answer":
+                    return self._json(app.chat_answer(body))
+                if path == "/api/chat/abort":
+                    return self._json(app.chat_abort())
                 if path == "/api/jobs":
                     return self._json(app.submit(body, self._actor()))
                 if path.startswith("/api/jobs/") and path.endswith("/cancel"):
@@ -665,7 +711,10 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
     agent = None
     if agent_command:
         from .agent import RpcAgent
-        agent = RpcAgent(agent_command, (roots[0] if roots else root) or Path.cwd())
+        first = (roots[0] if roots else root) or Path.cwd()
+        # The agent needs the bus, otherwise its chat events would have no way
+        # to reach the browser.
+        agent = _AgentProxy(agent_command, first)
     app = App(root, roots=roots, workers=workers, allow_write=allow_write,
               token=token, agent=agent)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
@@ -681,4 +730,31 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
         print("\nstopped")
     finally:
         app.queue.stop()
+        if getattr(app, "agent", None) is not None:
+            try:
+                app.agent.close()
+            except Exception:
+                pass
         httpd.server_close()
+
+
+class _AgentProxy:
+    """Construct the agent once the App (and therefore the bus) exists."""
+
+    def __init__(self, command: str, root: Path):
+        self._command = command
+        self._root = root
+        self._agent = None
+
+    def _real(self):
+        if self._agent is None:
+            from .agent import RpcAgent
+            # The bus is injected by App right after construction.
+            self._agent = RpcAgent(self._command, self._root, bus=self._bus)
+        return self._agent
+
+    def attach(self, bus) -> None:
+        self._bus = bus
+
+    def __getattr__(self, name):
+        return getattr(self._real(), name)

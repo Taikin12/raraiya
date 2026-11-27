@@ -647,6 +647,40 @@ async function removeWorkspaceMember(name) {
   toast(`${name} を外しました`);
 }
 
+function handleChatEvent(ev) {
+  const payload = ev.payload || {};
+  switch (ev.kind) {
+    case "chat.delta":
+      appendDelta(payload.text || "");
+      break;
+    case "chat.tool":
+      if (payload.phase === "start") addMsg("tool", `▶ ${payload.name}`);
+      break;
+    case "chat.approval":
+      renderApproval(payload);
+      break;
+    case "chat.error":
+      addMsg("assistant", payload.message || "エラー", "error");
+      break;
+    case "chat.done":
+    case "chat.agent_end": {
+      chat.streaming = false;
+      chat.current = null;
+      setChatBusy(false);
+      break;
+    }
+    case "agent.exited":
+      chat.streaming = false;
+      setChatBusy(false);
+      if (payload.error) addMsg("assistant", payload.error, "error");
+      void refreshChatStatus();
+      break;
+    case "agent.started":
+      void refreshChatStatus();
+      break;
+  }
+}
+
 /* ---------------------------------------------------------------- settings */
 
 const cfg = { state: null, view: "form" };
@@ -847,33 +881,101 @@ function initSettings() {
 
 /* ---------------------------------------------------------------- chat */
 
+const chat = { streaming: false, current: null, approvals: new Map() };
+
 function addMsg(role, text, cls = "") {
   const div = document.createElement("div");
   div.className = `msg ${role} ${cls}`;
-  div.innerHTML = `<div class="who">${role === "user" ? "あなた" : "アシスタント"}</div><div class="body">${esc(text)}</div>`;
+  const who = role === "user" ? "あなた" : role === "tool" ? "ツール" : "アシスタント";
+  div.innerHTML = `<div class="who">${who}</div><div class="body">${esc(text)}</div>`;
   $("#chat-log").appendChild(div);
   $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
   return div;
 }
 
+function appendDelta(text) {
+  if (!chat.current) chat.current = addMsg("assistant", "");
+  const body = chat.current.querySelector(".body");
+  body.textContent += text;
+  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+}
+
 async function sendChat(text) {
   addMsg("user", text);
-  const pending = addMsg("tool", "…");
+  chat.current = null;
+  chat.streaming = true;
+  setChatBusy(true);
   try {
     const data = await api(`${API}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(scope({ message: text })),
     });
-    pending.remove();
-    if (data.reply) addMsg("assistant", data.reply);
     if (data.error) addMsg("assistant", data.error, "error");
-    if (data.actions) {
-      for (const a of data.actions) addMsg("tool", a);
-    }
   } catch (err) {
-    pending.remove();
     addMsg("assistant", err.message, "error");
+    setChatBusy(false);
+  }
+}
+
+function setChatBusy(busy) {
+  $("#chat-input").disabled = false;
+  $("#chat-send").textContent = busy ? "実行中…" : "送信";
+  $("#chat-abort").hidden = !busy;
+}
+
+function renderApproval(ev) {
+  const card = document.createElement("div");
+  card.className = "msg approval";
+  const options = ev.method === "select" && ev.options?.length
+    ? `<div class="approval-options">${ev.options.map((o, i) =>
+        `<button class="btn" data-approve="${esc(ev.id)}" data-value="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
+    : `<div class="approval-options">
+         <button class="btn primary" data-approve="${esc(ev.id)}" data-confirm="true">許可</button>
+         <button class="btn" data-approve="${esc(ev.id)}" data-confirm="false">拒否</button>
+       </div>`;
+  card.innerHTML = `
+    <div class="who">確認</div>
+    <div class="body">
+      <strong>${esc(ev.title || "確認")}</strong>
+      ${ev.message ? `<div class="approval-message">${esc(ev.message)}</div>` : ""}
+      ${options}
+    </div>`;
+  $("#chat-log").appendChild(card);
+  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  chat.approvals.set(ev.id, card);
+}
+
+async function answerApproval(id, payload) {
+  const card = chat.approvals.get(id);
+  if (card) {
+    card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    const note = document.createElement("div");
+    note.className = "dim small";
+    note.textContent = payload.confirmed === false ? "拒否しました" : payload.value ?? "回答しました";
+    card.querySelector(".body").appendChild(note);
+    chat.approvals.delete(id);
+  }
+  try {
+    await api(`${API}/chat/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function refreshChatStatus() {
+  try {
+    const status = await api(`${API}/chat`);
+    const badge = $("#chat-model");
+    badge.textContent = status.connected ? "Pi 接続中" : "未接続";
+    badge.dataset.on = String(status.connected);
+    badge.title = status.connected ? status.command : "mi serve --agent 'pi --mode rpc'";
+  } catch {
+    /* status is cosmetic */
   }
 }
 
@@ -896,6 +998,7 @@ function initEvents() {
       try { data = JSON.parse(ev.data); } catch { return; }
       if (data.kind === "records.collected") toast(`記録を ${data.payload.count} 件追加`);
       if (data.kind === "job.finished") toast(`ジョブ ${data.payload.id}: ${data.payload.status}`);
+      handleChatEvent(data);
     };
   } catch { /* SSE is an enhancement */ }
 }
@@ -999,6 +1102,18 @@ async function boot() {
     if (b) void removeWorkspaceMember(b.dataset.wsRemove).catch((err) => toast(err.message));
   });
 
+  $("#chat-log").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-approve]");
+    if (!b) return;
+    const id = b.dataset.approve;
+    if ("value" in b.dataset) void answerApproval(id, { id, value: b.dataset.value });
+    else void answerApproval(id, { id, confirmed: b.dataset.confirm === "true" });
+  });
+  $("#chat-abort").addEventListener("click", () => {
+    void api(`${API}/chat/abort`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .catch((e) => toast(e.message));
+  });
+
   $("#chat-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const text = $("#chat-input").value.trim();
@@ -1014,6 +1129,7 @@ async function boot() {
   });
 
   initSettings();
+  void refreshChatStatus();
   try {
     await loadProject("");
     await loadTree();
