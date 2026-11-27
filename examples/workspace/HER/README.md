@@ -1,6 +1,6 @@
 # HER
 
-A mi-harness project. Start by reading `mi.toml`, then:
+A Cairn project. Start by reading `mi.toml`, then:
 
 ```bash
 mi status

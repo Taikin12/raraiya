@@ -204,7 +204,7 @@ def make_handler(app: App):
     web_root = resources.files("mi").joinpath("web")
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "mi-harness"
+        server_version = "cairn"
 
         def log_message(self, fmt, *args):
             pass  # quiet; the event bus is the log
@@ -344,7 +344,7 @@ def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8099,
     app = App(root, workers=workers, allow_write=allow_write, token=token)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
-    print(f"mi serve {mode}: http://{host}:{port}/  ({app.name})")
+    print(f"Cairn serve {mode}: http://{host}:{port}/  ({app.name})")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print("  listening beyond loopback: put this behind an authenticating proxy,",
               "or pass --token", flush=True)

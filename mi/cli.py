@@ -945,8 +945,8 @@ def cmd_report(args) -> int:
 # ---------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="mi", description="computational research harness")
-    p.add_argument("--version", action="version", version=f"mi {__version__}")
+    p = argparse.ArgumentParser(prog="mi", description="Cairn: a harness for computational research")
+    p.add_argument("--version", action="version", version=f"Cairn {__version__} (mi)")
     p.add_argument("-C", "--project", help="project root (default: search upward for mi.toml)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--member", metavar="NAME", nargs="?", help=argparse.SUPPRESS)

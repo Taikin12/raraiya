@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 MANIFEST = '''# {name} — mi.toml
-# See https://github.com/Taikin12/mi-harness for the schema.
+# See https://github.com/Taikin12/cairn for the schema.
 
 [project]
 name = "{name}"
@@ -78,7 +78,7 @@ print("wrote out/example.json")
 
 README = '''# {name}
 
-A mi-harness project. Start by reading `mi.toml`, then:
+A Cairn project. Start by reading `mi.toml`, then:
 
 ```bash
 mi status

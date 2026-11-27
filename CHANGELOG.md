@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.4.0] - 2026-11-27
+
+### Rename: Cairn
+
+A cairn is a stack of stones marking the path for whoever comes next; every
+computed number leaves a marker with the evidence of how it was made.
+
+The product is **Cairn**. The distribution is `mi-cairn` (the bare names were
+taken on PyPI and npm), and the CLI, config file (`mi.toml`) and schema
+(`mi.result/1`) keep the `mi` prefix so existing projects are untouched.
+
+### Resident server
+
+- `mi serve` now runs the server, not a read-only sidecar: API, job queue, event
+  stream, and viewer in one long-lived process. The CLI and the agent are
+  clients of the same API.
+- `mi/server/events.py` — bounded-replay event bus (SSE, future webhooks).
+- `mi/server/queue.py` — one worker by default (one GPU, one compute box);
+  in-memory, because a job is a request and the record is the artifact.
+- `mi/server/worker.py` — resolves, runs, streams the log tail, collects.
+- `mi/server/http.py` — stdlib server; GET reads, POST jobs/promotions gated by
+  `--allow-write` and an optional bearer token.
+- Removed a `cmd_serve` that had been duplicated three times by earlier edits.
+
 ## [0.3.0] - 2026-11-27
 
 ### Ecosystem layer

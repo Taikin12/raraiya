@@ -358,7 +358,7 @@ async function loadStatus() {
   const ws = s.workspace && s.workspace !== s.project ? `${s.workspace} / ` : "";
   $("#summary").textContent =
     `${ws}${s.project} · ${s.records} records · ${s.metrics} metrics · ${s.stages.join(", ")}`;
-  document.title = `${s.project} — mi-harness`;
+  document.title = `${s.project} — Cairn`;
 }
 
 async function loadMetrics() {

@@ -1,6 +1,10 @@
-# mi-harness
+# Cairn
 
-A small harness for computational research. You declare the stages that produce
+> A cairn is a stack of stones that tells the next person on the trail where the
+> path goes. This is the software version: every computed number leaves a marker
+> with the evidence of how it was made.
+
+Cairn is a small harness for computational research. You declare the stages that produce
 results, run them locally or over SSH, and every result becomes a **record**: a
 small JSON file with its numbers, its parameters, and the evidence of how it was
 produced.
@@ -34,8 +38,8 @@ Three failure modes this is designed against:
 ## Install
 
 ```bash
-pip install -e .          # or: uv tool install .
-mi --version
+pip install mi-cairn      # distribution name; the command is `mi`
+mi --version              # Cairn 0.4.0 (mi)
 ```
 
 For the Pi agent integration, install the repository as a Pi package:
@@ -43,7 +47,7 @@ For the Pi agent integration, install the repository as a Pi package:
 ```bash
 pi install ./            # local
 # or, once published:
-pi install git:github.com/Taikin12/mi-harness@v0.1.0
+pi install git:github.com/Taikin12/cairn
 ```
 
 ## Use

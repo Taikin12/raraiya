@@ -1,5 +1,5 @@
 # permeation — mi.toml
-# See https://github.com/Taikin12/mi-harness for the schema.
+# See https://github.com/Taikin12/cairn for the schema.
 
 [project]
 name = "permeation"

@@ -1,7 +1,7 @@
 {
-  "name": "mi-harness",
-  "version": "0.3.0",
-  "description": "A small harness for computational research: declared stages, provenance, and a record contract that agents cannot fake.",
+  "name": "mi-cairn",
+  "version": "0.4.0",
+  "description": "Cairn: a harness for computational research with declared stages, provenance, and a record contract that agents cannot fake.",
   "license": "MIT",
   "type": "module",
   "keywords": ["pi-package", "materials-informatics", "reproducibility", "provenance", "hpc"],
