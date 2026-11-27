@@ -21,17 +21,20 @@ from .queue import Job
 
 
 class Runner:
-    def __init__(self, workspace_root: Path, bus: Bus, *, collect: bool = True):
-        self.root = workspace_root
+    """Runs a job's stage. The project comes from the server, which knows which
+    workspace is active; the runner does not need to guess."""
+
+    def __init__(self, app, bus: Bus, *, collect: bool = True):
+        self.app = app
         self.bus = bus
         self.collect = collect
         self._lock = threading.Lock()
 
-    def project(self, name: str) -> manifest.Project:
-        return manifest.load(self.root / name) if name else manifest.load(self.root)
+    def project(self, name: str, root_id: str = "") -> manifest.Project:
+        return self.app.project(name, root_id)
 
     def __call__(self, job: Job) -> int:
-        project = self.project(job.project)
+        project = self.project(job.project, getattr(job, "workspace", ""))
         stage = project.stage(job.stage)
         params = dict(job.params)
 

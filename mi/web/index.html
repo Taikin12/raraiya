@@ -17,13 +17,19 @@
   <!-- ---------------------------------------------------------- left -->
   <aside class="sidebar" id="sidebar" aria-label="ファイル">
     <div class="side-head">
-      <span class="brand">Cairn</span>
+      <button class="ws-btn" id="ws-btn" type="button" aria-haspopup="dialog" aria-expanded="false">
+        <span class="brand">Cairn</span>
+        <span class="ws-name" id="ws-name">…</span>
+        <span class="ws-caret" aria-hidden="true">▾</span>
+      </button>
+    </div>
+    <div class="side-sub">
       <select id="project" aria-label="プロジェクト"></select>
     </div>
     <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
     <div class="side-foot">
       <span id="status-line">…</span>
-      <button class="link-btn" type="button" id="ws-edit" title="ワークスペースを編集">⚙</button>
+      <button class="link-btn" type="button" id="ws-edit" title="ワークスペース">⚙</button>
     </div>
   </aside>
 
@@ -156,14 +162,27 @@
 </div>
 
 <dialog id="ws-dialog" class="dialog" aria-labelledby="ws-title">
-  <h2 id="ws-title">ワークスペース</h2>
-  <p class="dim" id="ws-path"></p>
+  <h2 id="ws-title">ワークスペースを開く</h2>
+  <p class="dim small" id="ws-path"></p>
+
+  <ul class="ws-roots" id="ws-roots"></ul>
+
+  <form id="ws-open" class="ws-add">
+    <input id="ws-open-path" placeholder="パス（例: ~/MI）" />
+    <button class="btn" type="submit">開く</button>
+  </form>
+  <p class="dim small">サーバが起動時に許可した場所と、ここで開いた場所だけが使えます。</p>
+
+  <h3 class="ws-sub">このワークスペースのプロジェクト</h3>
   <ul class="ws-members" id="ws-members"></ul>
   <form id="ws-add" class="ws-add">
-    <input id="ws-name" placeholder="追加するプロジェクトのディレクトリ名" />
+    <input id="ws-member-name" placeholder="追加するディレクトリ名" />
     <button class="btn" type="submit">追加</button>
   </form>
-  <div class="dialog-actions"><button class="btn" type="button" id="ws-close">閉じる</button></div>
+
+  <div class="dialog-actions">
+    <button class="btn" type="button" id="ws-close">閉じる</button>
+  </div>
 </dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

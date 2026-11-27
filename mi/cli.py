@@ -171,14 +171,20 @@ def cmd_serve(args) -> int:
     """Run the resident server: API, events, and the viewer."""
     from .server.http import serve
 
-    try:
-        root = _project(args).root
-        root = root.parent if (root.parent / "mi.workspace.toml").is_file() else root
-    except manifest_mod.ManifestError:
-        root = workspace_mod.find() or Path.cwd()
+    # --workspace is repeatable; a single root is the common case.
+    roots: list[Path] = []
+    for entry in (args.workspace or []):
+        roots.append(Path(entry).expanduser())
+    if not roots:
+        try:
+            root = _project(args).root
+            roots = [root.parent if (root.parent / "mi.workspace.toml").is_file() else root]
+        except manifest_mod.ManifestError:
+            found = workspace_mod.find()
+            roots = [found or Path.cwd()]
 
     serve(
-        root,
+        roots=roots,
         host=args.host,
         port=args.port,
         workers=args.workers,
@@ -1080,6 +1086,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="permit POST /api/jobs and proposal promotion from the browser")
     s.add_argument("--token", default=None,
                    help="require this bearer token for writes (default: $MI_SERVER_TOKEN)")
+    s.add_argument("--workspace", "-w", action="append", metavar="PATH",
+                   help="root to open (repeatable); defaults to the project or workspace above cwd")
     s.add_argument("--agent", default="",
                    help="command for the chat agent, e.g. \"pi --mode rpc\" (default: $MI_AGENT_COMMAND)")
     s.add_argument("--verbose", action="store_true")

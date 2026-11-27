@@ -31,6 +31,7 @@ class Job:
     project: str
     stage: str
     commands: list[str]
+    workspace: str = ""
     params: dict = field(default_factory=dict)
     status: str = QUEUED
     submitted_at: float = field(default_factory=time.time)
@@ -45,6 +46,7 @@ class Job:
             "id": self.id,
             "project": self.project,
             "stage": self.stage,
+            "workspace": self.workspace,
             "commands": self.commands,
             "params": self.params,
             "status": self.status,
@@ -81,11 +83,13 @@ class Queue:
 
     # -------------------------------------------------- public
 
-    def submit(self, project: str, stage: str, commands: list[str], params: dict | None = None) -> Job:
+    def submit(self, project: str, stage: str, commands: list[str], params: dict | None = None,
+               workspace: str = "") -> Job:
         job = Job(
             id=f"job-{next(self._ids):04d}",
             project=project,
             stage=stage,
+            workspace=workspace,
             commands=commands,
             params=params or {},
         )

@@ -37,71 +37,88 @@ from . import files as files_mod
 from .events import Bus
 from .queue import Queue
 from .worker import Runner
+from .workspaces import Root, WorkspaceError, Workspaces, load_root
 
 
 class App:
-    """Long-lived state: the workspace, the bus, the queue, the worker."""
+    """Long-lived state: the opened workspaces, the bus, the queue, the worker."""
 
-    def __init__(self, root: Path, *, workers: int = 1, allow_write: bool = False,
-                 token: str = "", agent=None):
-        self.root = root
+    def __init__(self, root: Path | None = None, *, roots: list[Path] | None = None,
+                 workers: int = 1, allow_write: bool = False, token: str = "",
+                 agent=None):
         self.bus = Bus()
         self.allow_write = allow_write
         self.token = token
         self.agent = agent
 
-        try:
-            self.workspace = workspace_mod.load(root)
-            self.members = [
-                {"name": m.name, "path": str(m.path), "ok": m.ok, "error": m.error,
-                 "plugin": m.project.plugin if m.ok else ""}
-                for m in self.workspace.members
-            ]
-            self.name = self.workspace.name
-        except manifest_mod.ManifestError:
-            project = manifest_mod.load(root)
-            self.workspace = None
-            self.members = [{"name": project.name, "path": str(project.root), "ok": True,
-                             "error": "", "plugin": project.plugin}]
-            self.name = project.name
+        paths = list(roots or ([root] if root is not None else []))
+        if not paths:
+            raise WorkspaceError("at least one workspace root is required")
+        self.spaces = Workspaces(paths)
+        self.root = self.spaces.active.path
 
-        self.runner = Runner(root, self.bus)
+        self.runner = Runner(self, self.bus)
         self.queue = Queue(self.runner, workers=workers,
                            on_event=lambda kind, payload: self.bus.publish(kind, **payload))
 
+    # -------------------------------------------------- workspace roots
+
+    @property
+    def active_root(self) -> Root:
+        return self.spaces.active
+
+    @property
+    def name(self) -> str:
+        return self.spaces.active.name
+
+    @property
+    def members(self) -> list[dict]:
+        return self.spaces.active.members
+
+    def workspaces(self) -> dict:
+        return self.spaces.as_dict()
+
+    def activate_workspace(self, root_id: str) -> dict:
+        self.spaces.activate(root_id)
+        self.bus.publish("workspace.activated", id=root_id)
+        return self.workspaces()
+
+    def reopen_workspace(self, root_id: str) -> dict:
+        self.spaces.reopen(root_id)
+        self.bus.publish("workspace.reloaded", id=root_id)
+        return self.workspaces()
+
+    def open_workspace(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        path = (payload.get("path") or "").strip()
+        if not path:
+            return {"error": "path is required"}
+        self.spaces.open(Path(path).expanduser())
+        self.bus.publish("workspace.opened", path=path)
+        return self.workspaces()
+
     # -------------------------------------------------- projects
 
-    def project(self, name: str) -> manifest_mod.Project:
-        if not name:
-            return self.first_project()
-        if self.workspace is not None:
-            member = self.workspace.get(name)
-            if member and member.ok:
-                return member.project
-        for m in self.members:
-            if m["name"] == name:
-                return manifest_mod.load(Path(m["path"]))
-        raise manifest_mod.ManifestError(f"unknown project {name!r}")
+    def project(self, name: str = "", root_id: str = "") -> manifest_mod.Project:
+        return self.spaces.project(root_id or self.spaces.active_id, name)
 
-    def first_project(self) -> manifest_mod.Project:
-        for m in self.members:
-            if m["ok"]:
-                return manifest_mod.load(Path(m["path"]))
-        raise manifest_mod.ManifestError("no usable project")
-
-    def project_name(self, name: str) -> str:
+    def project_name(self, name: str, root_id: str = "") -> str:
         try:
-            return self.project(name).name
-        except manifest_mod.ManifestError:
-            return self.first_project().name
+            return self.project(name, root_id).name
+        except (manifest_mod.ManifestError, WorkspaceError):
+            try:
+                return self.project("", root_id).name
+            except (manifest_mod.ManifestError, WorkspaceError):
+                return name or ""
 
     def conn(self, project: manifest_mod.Project):
         return registry.connect(project.root / ".mi" / "index.sqlite")
 
     # -------------------------------------------------- files
 
-    def tree(self, project_name: str = "", path: str = "") -> dict:
-        project = self.project(project_name)
+    def tree(self, project_name: str = "", path: str = "", root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
         return {
             "project": project.name,
             "root": str(project.root),
@@ -109,18 +126,18 @@ class App:
             "entries": [e.as_dict() for e in files_mod.list_dir(project.root, path)],
         }
 
-    def file(self, project_name: str, path: str) -> dict:
-        project = self.project(project_name)
+    def file(self, project_name: str, path: str, root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
         return files_mod.read_file(project.root, path)
 
     # -------------------------------------------------- notes
 
-    def notes(self, project_name: str = "") -> list[dict]:
-        project = self.project(project_name)
+    def notes(self, project_name: str = "", root_id: str = "") -> list[dict]:
+        project = self.project(project_name, root_id)
         return [n.as_dict() for n in notes_mod.discover(project.root)]
 
-    def note(self, project_name: str, note_id: str, *, rendered: bool = True) -> dict | None:
-        project = self.project(project_name)
+    def note(self, project_name: str, note_id: str, *, rendered: bool = True, root_id: str = "") -> dict | None:
+        project = self.project(project_name, root_id)
         note = notes_mod.load(project.root, note_id)
         if note is None:
             return None
@@ -134,7 +151,7 @@ class App:
     def create_note(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        project = self.project(payload.get("project", ""))
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         title = (payload.get("title") or "").strip()
         if not title:
             return {"error": "title is required"}
@@ -147,7 +164,7 @@ class App:
     def save_note(self, note_id: str, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        project = self.project(payload.get("project", ""))
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         note = notes_mod.load(project.root, note_id)
         if note is None:
             return {"error": "not found"}
@@ -157,8 +174,8 @@ class App:
 
     # -------------------------------------------------- settings
 
-    def settings(self, project_name: str = "") -> dict:
-        project = self.project(project_name)
+    def settings(self, project_name: str = "", root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
         payload = config_mod.view(project.root)
         payload["plugins"] = _plugin_names()
         return payload
@@ -166,7 +183,7 @@ class App:
     def save_settings(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        project = self.project(payload.get("project", ""))
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         sha = payload.get("sha256")
         kind = payload.get("kind")
 
@@ -193,33 +210,27 @@ class App:
     def add_member(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        if self.workspace is None:
-            return {"error": "this server was started in a single project, not a workspace"}
+        root = self.active_root
+        if root.workspace is None:
+            return {"error": "this root is a single project, not a workspace"}
         name = (payload.get("name") or "").strip()
         if not name:
             return {"error": "name is required"}
-        workspace_mod.add_member(self.root, name)
-        self._reload_workspace()
+        workspace_mod.add_member(root.path, name)
+        self.spaces.reopen(root.id)
         self.bus.publish("workspace.changed", added=name)
         return {"members": self.members}
 
     def remove_member(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        if self.workspace is None:
+        root = self.active_root
+        if root.workspace is None:
             return {"error": "not a workspace"}
-        workspace_mod.remove_member(self.root, (payload.get("name") or "").strip())
-        self._reload_workspace()
+        workspace_mod.remove_member(root.path, (payload.get("name") or "").strip())
+        self.spaces.reopen(root.id)
         self.bus.publish("workspace.changed", removed=payload.get("name", ""))
         return {"members": self.members}
-
-    def _reload_workspace(self) -> None:
-        self.workspace = workspace_mod.load(self.root)
-        self.members = [
-            {"name": m.name, "path": str(m.path), "ok": m.ok, "error": m.error,
-             "plugin": m.project.plugin if m.ok else ""}
-            for m in self.workspace.members
-        ]
 
     # -------------------------------------------------- chat
 
@@ -252,7 +263,7 @@ class App:
     def save_file(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        project = self.project(payload.get("project", ""))
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         result = files_mod.write_file(
             project.root,
             payload["path"],
@@ -264,8 +275,8 @@ class App:
 
     # -------------------------------------------------- reads
 
-    def status(self, project_name: str = "") -> dict:
-        project = self.project(project_name)
+    def status(self, project_name: str = "", root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
         with closing(self.conn(project)) as db:
             records = db.execute("SELECT COUNT(*) c FROM records WHERE project=?",
                                  (project.name,)).fetchone()["c"]
@@ -281,6 +292,7 @@ class App:
             ]
         return {
             "workspace": self.name,
+            "workspaces": self.workspaces(),
             "project": project.name,
             "root": str(project.root),
             "members": self.members,
@@ -291,8 +303,8 @@ class App:
             "writable": self.allow_write,
         }
 
-    def metrics(self, project_name: str = "") -> list[dict]:
-        project = self.project(project_name)
+    def metrics(self, project_name: str = "", root_id: str = "") -> list[dict]:
+        project = self.project(project_name, root_id)
         with closing(self.conn(project)) as db:
             rows = db.execute(
                 "SELECT m.name, m.unit, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
@@ -300,8 +312,8 @@ class App:
                 (project.name,)).fetchall()
         return [{"name": r["name"], "unit": r["unit"], "count": r["c"]} for r in rows]
 
-    def series(self, metric: str, project_name: str = "", method: str = "") -> dict:
-        project = self.project(project_name)
+    def series(self, metric: str, project_name: str = "", method: str = "", root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
         plugin = load_plugin(project.plugin)
         with closing(self.conn(project)) as db:
             rows = registry.series(db, metric, project.name, method or None)
@@ -313,13 +325,13 @@ class App:
             "direction": plugin.better_label(metric),
         }
 
-    def record(self, record_id: str, project_name: str = "") -> dict | None:
-        project = self.project(project_name)
+    def record(self, record_id: str, project_name: str = "", root_id: str = "") -> dict | None:
+        project = self.project(project_name, root_id)
         with closing(self.conn(project)) as db:
             return registry.record_detail(db, record_id)
 
-    def proposals(self, project_name: str = "") -> list[dict]:
-        project = self.project(project_name)
+    def proposals(self, project_name: str = "", root_id: str = "") -> list[dict]:
+        project = self.project(project_name, root_id)
         return [
             {
                 "id": p.id, "title": p.title, "status": p.status, "metric": p.metric,
@@ -334,14 +346,15 @@ class App:
     def submit(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
-        project = self.project(payload.get("project", ""))
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         stage_name = payload.get("stage") or ""
         if not stage_name:
             return {"error": "stage is required"}
         stage = project.stage(stage_name)  # raises if unknown
         params = payload.get("params") or {}
         argv = runner_argv(project, stage, params)
-        job = self.queue.submit(project.name, stage_name, argv, params)
+        job = self.queue.submit(project.name, stage_name, argv, params,
+                                workspace=self.active_root.id)
         return job.as_dict()
 
     def cancel(self, job_id: str) -> dict:
@@ -429,35 +442,38 @@ def make_handler(app: App):
             path = parsed.path
             query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
             project = query.get("project", "")
+            root_id = query.get("root", "")
 
             try:
                 if path == "/api/status":
-                    return self._json(app.status(project))
+                    return self._json(app.status(project, root_id))
                 if path == "/api/metrics":
-                    return self._json(app.metrics(project))
+                    return self._json(app.metrics(project, root_id))
                 if path == "/api/series":
                     metric = query.get("metric")
                     if not metric:
                         return self._json({"error": "metric is required"}, 400)
-                    return self._json(app.series(metric, project, query.get("method", "")))
+                    return self._json(app.series(metric, project, query.get("method", ""), root_id))
                 if path == "/api/proposals":
-                    return self._json(app.proposals(project))
+                    return self._json(app.proposals(project, root_id))
                 if path.startswith("/api/record/"):
-                    detail = app.record(unquote(path[len("/api/record/"):]), project)
+                    detail = app.record(unquote(path[len("/api/record/"):]), project, root_id)
                     return self._json(detail or {"error": "not found"},
                                       200 if detail else 404)
+                if path == "/api/workspaces":
+                    return self._json(app.workspaces())
                 if path == "/api/settings":
-                    return self._json(app.settings(project))
+                    return self._json(app.settings(project, root_id))
                 if path == "/api/notes":
-                    return self._json(app.notes(project))
+                    return self._json(app.notes(project, root_id))
                 if path.startswith("/api/notes/"):
                     note_id = unquote(path[len("/api/notes/"):])
-                    note = app.note(project, note_id)
+                    note = app.note(project, note_id, root_id=root_id)
                     return self._json(note or {"error": "not found"}, 200 if note else 404)
                 if path == "/api/tree":
-                    return self._json(app.tree(project, query.get("path", "")))
+                    return self._json(app.tree(project, query.get("path", ""), root_id))
                 if path == "/api/file":
-                    return self._json(app.file(project, query.get("path", "")))
+                    return self._json(app.file(project, query.get("path", ""), root_id))
                 if path == "/api/jobs":
                     return self._json([j.as_dict() for j in app.queue.all()])
                 if path.startswith("/api/jobs/"):
@@ -472,6 +488,10 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 400)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except WorkspaceError as exc:
+                return self._json({"error": str(exc)}, 404)
+            except WorkspaceError as exc:
+                return self._json({"error": str(exc)}, 404)
 
             self._static(path)
 
@@ -483,6 +503,12 @@ def make_handler(app: App):
             try:
                 if path == "/api/file":
                     return self._json(app.save_file(body))
+                if path == "/api/workspaces/activate":
+                    return self._json(app.activate_workspace(body.get("id", "")))
+                if path == "/api/workspaces/reopen":
+                    return self._json(app.reopen_workspace(body.get("id", "")))
+                if path == "/api/workspaces/open":
+                    return self._json(app.open_workspace(body))
                 if path == "/api/settings":
                     return self._json(app.save_settings(body))
                 if path == "/api/notes":
@@ -512,6 +538,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 422)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except WorkspaceError as exc:
+                return self._json({"error": str(exc)}, 404)
             return self._json({"error": "not found"}, 404)
 
         # ---------------------------------------------- SSE
@@ -555,17 +583,20 @@ def make_handler(app: App):
     return Handler
 
 
-def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8099,
+def serve(root: Path | None = None, *, roots: list[Path] | None = None,
+          host: str = "127.0.0.1", port: int = 8099,
           workers: int = 1, allow_write: bool = False, token: str = "",
           agent_command: str = "") -> None:
     agent = None
     if agent_command:
         from .agent import RpcAgent
-        agent = RpcAgent(agent_command, root)
-    app = App(root, workers=workers, allow_write=allow_write, token=token, agent=agent)
+        agent = RpcAgent(agent_command, (roots[0] if roots else root) or Path.cwd())
+    app = App(root, roots=roots, workers=workers, allow_write=allow_write,
+              token=token, agent=agent)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
-    print(f"Cairn serve {mode}: http://{host}:{port}/  ({app.name})")
+    names = ", ".join(r.name for r in app.spaces.all())
+    print(f"Cairn serve {mode}: http://{host}:{port}/  ({names})")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print("  listening beyond loopback: put this behind an authenticating proxy,",
               "or pass --token", flush=True)

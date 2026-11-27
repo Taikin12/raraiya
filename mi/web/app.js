@@ -9,6 +9,7 @@
 
 const API = "api";
 const state = {
+  root: "",           // workspace root id ("" = server's active root)
   project: "",
   status: null,
   members: [],
@@ -35,9 +36,18 @@ function toast(msg) {
 }
 
 function withProject(path) {
-  if (!state.project) return path;
+  const params = new URLSearchParams();
+  if (state.project) params.set("project", state.project);
+  if (state.root) params.set("root", state.root);
+  const q = params.toString();
+  if (!q) return path;
   const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}project=${encodeURIComponent(state.project)}`;
+  return `${path}${sep}${q}`;
+}
+
+/* POST bodies also carry the workspace and project. */
+function scope(extra = {}) {
+  return { workspace: state.root, project: state.project, ...extra };
 }
 
 async function api(path, options = {}) {
@@ -67,6 +77,9 @@ async function loadProject(name) {
   state.status = status;
   state.members = status.members || [];
   state.project = status.project;
+  state.root = status.workspaces?.active || state.root;
+  $("#ws-name").textContent = status.workspace || "";
+  $("#ws-name").title = status.root || "";
 
   const picker = $("#project");
   if (state.members.length > 1) {
@@ -207,7 +220,7 @@ async function saveActive() {
     const saved = await api(`${API}/file`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: state.project, path: payload.path, text: $("#editor-text").value, sha256: payload.sha256 }),
+      body: JSON.stringify(scope({ path: payload.path, text: $("#editor-text").value, sha256: payload.sha256 })),
     });
     payload.text = $("#editor-text").value;
     payload.sha256 = saved.sha256;
@@ -482,14 +495,14 @@ async function saveNote() {
     const created = await api(`${API}/notes`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: state.project, title: title || "無題", body }),
+      body: JSON.stringify(scope({ title: title || "無題", body })),
     });
     noteState.active = created.id;
   } else {
     await api(`${API}/notes/${encodeURIComponent(id)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: state.project, title, body }),
+      body: JSON.stringify(scope({ title, body })),
     });
   }
   toast("ノートを保存しました");
@@ -500,7 +513,7 @@ async function newNote() {
   const created = await api(`${API}/notes`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project: state.project, title: "新しいノート", body: "" }),
+    body: JSON.stringify(scope({ title: "新しいノート", body: "" })),
   });
   noteState.active = created.id;
   $("#note-title").value = created.title;
@@ -510,14 +523,59 @@ async function newNote() {
   $("#note-body").focus();
 }
 
-/* ---------------------------------------------------------------- workspace */
+/* ---------------------------------------------------------------- workspace (roots) */
 
 async function openWorkspaceDialog() {
-  const dialog = $("#ws-dialog");
+  const data = await api(`${API}/workspaces`);
   $("#ws-path").textContent = state.status?.root || "";
+  $("#ws-roots").innerHTML = (data.roots || []).map((r) => `
+    <li>
+      <button class="root" data-root="${esc(r.id)}" aria-current="${r.active}">
+        ${esc(r.name)}${r.active ? " ✓" : ""}
+        <span class="p mono">${esc(r.path)}</span>
+        ${r.ok ? "" : `<span class="bad">${esc(r.error)}</span>`}
+      </button>
+    </li>`).join("");
   renderWorkspaceMembers();
-  dialog.showModal();
+  $("#ws-dialog").showModal();
+  $("#ws-btn").setAttribute("aria-expanded", "true");
 }
+
+async function switchWorkspace(id) {
+  await api(`${API}/workspaces/activate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  await resetToProject();
+  await openWorkspaceDialog();
+  toast(`${id} に切り替えました`);
+}
+
+async function openWorkspace(path) {
+  await api(`${API}/workspaces/open`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  await openWorkspaceDialog();
+  toast(`${path} を開きました`);
+}
+
+async function resetToProject() {
+  state.root = "";
+  state.project = "";
+  state.tabs = [];
+  state.metrics = [];
+  state.open = {};
+  state.series = null;
+  $("#tree").innerHTML = "";
+  await loadProject("");
+  await loadTree();
+  initTabsNav();
+}
+
+/* ---------------------------------------------------------------- workspace */
 
 function renderWorkspaceMembers() {
   $("#ws-members").innerHTML = (state.members || []).map((m) => `
@@ -536,7 +594,7 @@ async function addWorkspaceMember(name) {
     body: JSON.stringify({ name }),
   });
   await loadProject(state.project);
-  renderWorkspaceMembers();
+  await openWorkspaceDialog();
   await loadTree();
   toast(`${name} を追加しました`);
 }
@@ -548,7 +606,7 @@ async function removeWorkspaceMember(name) {
     body: JSON.stringify({}),
   });
   await loadProject(state.project);
-  renderWorkspaceMembers();
+  await openWorkspaceDialog();
   await loadTree();
   toast(`${name} を外しました`);
 }
@@ -652,7 +710,7 @@ function readBlock(el) {
 }
 
 async function saveSettings(body) {
-  body.project = state.project;
+  Object.assign(body, scope());
   body.sha256 = cfg.state.sha256;
   try {
     cfg.state = await api(`${API}/settings`, {
@@ -674,7 +732,7 @@ async function saveRawToml() {
     cfg.state = await api(`${API}/settings`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: state.project, kind: "raw", raw: text, sha256: cfg.state.sha256 }),
+      body: JSON.stringify(scope({ kind: "raw", raw: text, sha256: cfg.state.sha256 })),
     });
     $("#raw-status").textContent = "保存しました";
     toast("mi.toml を保存しました");
@@ -769,7 +827,7 @@ async function sendChat(text) {
     const data = await api(`${API}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: state.project, message: text }),
+      body: JSON.stringify(scope({ message: text })),
     });
     pending.remove();
     if (data.reply) addMsg("assistant", data.reply);
@@ -847,13 +905,30 @@ async function boot() {
   $("#note-new").addEventListener("click", () => void newNote().catch((e) => toast(e.message)));
   $("#note-body").addEventListener("input", () => { $("#note-preview").hidden = true; });
 
+  $("#ws-btn").addEventListener("click", () => void openWorkspaceDialog());
   $("#ws-edit").addEventListener("click", () => void openWorkspaceDialog());
-  $("#ws-close").addEventListener("click", () => $("#ws-dialog").close());
+  $("#ws-close").addEventListener("click", () => {
+    $("#ws-dialog").close();
+    $("#ws-btn").setAttribute("aria-expanded", "false");
+  });
+  $("#ws-roots").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-root]");
+    if (b && b.getAttribute("aria-current") !== "true") {
+      void switchWorkspace(b.dataset.root).catch((err) => toast(err.message));
+    }
+  });
+  $("#ws-open").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const path = $("#ws-open-path").value.trim();
+    if (!path) return;
+    $("#ws-open-path").value = "";
+    void openWorkspace(path).catch((err) => toast(err.message));
+  });
   $("#ws-add").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const name = $("#ws-name").value.trim();
+    const name = $("#ws-member-name").value.trim();
     if (!name) return;
-    $("#ws-name").value = "";
+    $("#ws-member-name").value = "";
     void addWorkspaceMember(name).catch((err) => toast(err.message));
   });
   $("#ws-members").addEventListener("click", (ev) => {

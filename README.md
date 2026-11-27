@@ -154,6 +154,23 @@ Set `plugin = "plating"` in `mi.toml` and it is picked up from `<project>/plugin
 without installing anything. A project plugin shadows a bundled one of the same
 name, so you can fork `her` locally instead of patching the harness.
 
+## Several workspaces in one server
+
+code-server lets you open any folder. That is wrong here: the file API would
+then read anything the process can read. Instead the server opens a fixed set of
+roots and the UI switches between them.
+
+```bash
+mi serve -w ~/MI -w ~/other-project --allow-write
+```
+
+Each `-w` is a workspace (`mi.workspace.toml`) or a single project
+(`mi.toml`). The UI lists them, and switching changes what the tree, records,
+notes and settings act on. A path that was not opened on the command line is
+unreachable, so "open folder" is a deploy decision rather than a click — with
+`--allow-write` the `POST /api/workspaces/open` endpoint can add one at runtime,
+which is why write access is the flag that matters.
+
 ## Web UI
 
 ```console
@@ -294,7 +311,7 @@ as prose, versioned with the code.
 | `mi workspace` | list the workspace's projects |
 | `mi new <name>` | scaffold a project that runs |
 | `mi plugins` | list available plugins |
-| `mi serve` | read-only web UI |
+| `mi serve [-w PATH ...]` | server: API, queue, events, viewer |
 | `mi status` | stages, record and metric counts |
 | `mi plan <stage...>` | dry run: command, target, cost, approval |
 | `mi run <stage...>` | execute and collect |
