@@ -53,8 +53,12 @@ class Workspace:
     members: list[Member] = field(default_factory=list)
 
     def get(self, name: str) -> Member | None:
+        """Look up by directory name first, then by declared project name."""
         for member in self.members:
-            if member.name == name or member.path.name == name:
+            if member.path.name == name:
+                return member
+        for member in self.members:
+            if member.name == name:
                 return member
         return None
 
@@ -97,6 +101,44 @@ def load(path: Path | str | None = None) -> Workspace:
         except ManifestError as exc:
             workspace.members.append(Member(path=member_path, error=str(exc)))
     return workspace
+
+
+def add_member(root: Path, name: str) -> Path:
+    ws = load(root)
+    names = [m.path.name for m in ws.members]
+    if name in names:
+        raise ManifestError(f"{name} is already a member")
+    candidate = root / name
+    if not (candidate / "mi.toml").is_file():
+        raise ManifestError(f"{candidate}/mi.toml not found")
+    # Two members with the same [project] name would make every lookup
+    # ambiguous (which HER?), so refuse rather than pick one silently.
+    try:
+        incoming = manifest.load(candidate)
+    except ManifestError as exc:
+        raise ManifestError(f"{name}: {exc}") from exc
+    taken = {m.name: m.path.name for m in ws.members}
+    if incoming.name in taken:
+        raise ManifestError(
+            f"{name} declares project name {incoming.name!r}, already used by "
+            f"{taken[incoming.name]!r}; rename it in {name}/mi.toml"
+        )
+    return write(root, ws.name, [*names, name])
+
+
+def remove_member(root: Path, name: str) -> Path:
+    ws = load(root)
+    names = [m.path.name for m in ws.members if m.path.name != name]
+    if len(names) == len(ws.members):
+        raise ManifestError(f"{name} is not a member")
+    if not names:
+        raise ManifestError("a workspace needs at least one member")
+    return write(root, ws.name, names)
+
+
+def set_name(root: Path, name: str) -> Path:
+    ws = load(root)
+    return write(root, name, [m.path.name for m in ws.members])
 
 
 def write(path: Path, name: str, members: list[str]) -> Path:

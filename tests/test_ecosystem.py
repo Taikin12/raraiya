@@ -230,3 +230,46 @@ def test_runner_argv_rejects_heavy_without_approval(tmp_path):
     project = manifest.load(root)
     with pytest.raises(PermissionError):
         runner_argv(project, project.stage("dft"), {})
+
+
+# ---------------------------------------------------------------- membership
+
+def test_add_member_refuses_duplicate_project_names(tmp_path):
+    scaffold.create(tmp_path / "a", "same")
+    scaffold.create(tmp_path / "b", "same")   # both declare name = "same"
+    workspace.write(tmp_path, "lab", ["a"])
+    with pytest.raises(manifest.ManifestError, match="already used"):
+        workspace.add_member(tmp_path, "b")
+
+
+def test_add_member_refuses_missing_manifest(tmp_path):
+    scaffold.create(tmp_path / "a", "a")
+    workspace.write(tmp_path, "lab", ["a"])
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(manifest.ManifestError, match="mi.toml not found"):
+        workspace.add_member(tmp_path, "empty")
+
+
+def test_add_and_remove_member(tmp_path):
+    scaffold.create(tmp_path / "a", "alpha")
+    scaffold.create(tmp_path / "b", "beta")
+    workspace.write(tmp_path, "lab", ["a"])
+    workspace.add_member(tmp_path, "b")
+    assert [m.path.name for m in workspace.load(tmp_path).members] == ["a", "b"]
+    workspace.remove_member(tmp_path, "a")
+    assert [m.path.name for m in workspace.load(tmp_path).members] == ["b"]
+
+
+def test_remove_last_member_is_refused(tmp_path):
+    scaffold.create(tmp_path / "a", "alpha")
+    workspace.write(tmp_path, "lab", ["a"])
+    with pytest.raises(manifest.ManifestError, match="at least one"):
+        workspace.remove_member(tmp_path, "a")
+
+
+def test_member_lookup_prefers_directory_then_project_name(tmp_path):
+    scaffold.create(tmp_path / "dir-a", "alpha")
+    workspace.write(tmp_path, "lab", ["dir-a"])
+    ws = workspace.load(tmp_path)
+    assert ws.get("dir-a").name == "alpha"
+    assert ws.get("alpha").path.name == "dir-a"

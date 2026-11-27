@@ -21,7 +21,10 @@
       <select id="project" aria-label="プロジェクト"></select>
     </div>
     <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
-    <div class="side-foot"><span id="status-line">…</span></div>
+    <div class="side-foot">
+      <span id="status-line">…</span>
+      <button class="link-btn" type="button" id="ws-edit" title="ワークスペースを編集">⚙</button>
+    </div>
   </aside>
 
   <!-- --------------------------------------------------------- centre -->
@@ -64,6 +67,30 @@
       <div id="proposals" class="cards"></div>
     </div>
 
+    <!-- notes -->
+    <div class="pane notes-pane" id="pane-notes" hidden>
+      <div class="notes-layout">
+        <nav class="note-list" id="note-list" aria-label="ノート一覧">
+          <button class="btn" type="button" id="note-new">＋ 新しいノート</button>
+          <div id="note-items"></div>
+        </nav>
+        <div class="note-view">
+          <div class="note-toolbar">
+            <input id="note-title" class="note-title-input" aria-label="ノートのタイトル" placeholder="タイトル" />
+            <button class="btn primary" type="button" id="note-save">保存</button>
+          </div>
+          <textarea id="note-body" class="note-body-input" spellcheck="false"
+            placeholder="本文。{{dG_H}} のように書くと記録の値が入ります。"></textarea>
+          <div class="note-preview" id="note-preview" hidden></div>
+          <p class="note-hint">
+            <code>{{dG_H}}</code> 最良 / <code>{{median:dG_H}}</code> 中央値 /
+            <code>{{count:dG_H}}</code> 件数 / <code>{{dG_OH:NiCu}}</code> 条件で絞る。
+            解決できない参照はそのまま残ります。
+          </p>
+        </div>
+      </div>
+    </div>
+
     <!-- jobs -->
     <div class="pane jobs-pane" id="pane-jobs" hidden>
       <div id="jobs"></div>
@@ -85,6 +112,17 @@
     </form>
   </aside>
 </div>
+
+<dialog id="ws-dialog" class="dialog" aria-labelledby="ws-title">
+  <h2 id="ws-title">ワークスペース</h2>
+  <p class="dim" id="ws-path"></p>
+  <ul class="ws-members" id="ws-members"></ul>
+  <form id="ws-add" class="ws-add">
+    <input id="ws-name" placeholder="追加するプロジェクトのディレクトリ名" />
+    <button class="btn" type="submit">追加</button>
+  </form>
+  <div class="dialog-actions"><button class="btn" type="button" id="ws-close">閉じる</button></div>
+</dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>

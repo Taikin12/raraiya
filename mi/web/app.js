@@ -149,7 +149,7 @@ function renderTabs() {
 function activate(id) {
   state.active = id;
   renderTabs();
-  for (const name of ["editor", "records", "proposals", "jobs"]) {
+  for (const name of ["editor", "records", "proposals", "notes", "jobs"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -161,6 +161,7 @@ function activate(id) {
     textarea.value = payload.text;
     textarea.readOnly = !(state.status && state.status.writable);
   }
+  if (id.startsWith("notes:")) void loadNotes();
   if (id.startsWith("records:")) void loadRecords();
   if (id.startsWith("proposals:")) void loadProposals();
   if (id.startsWith("jobs:")) void loadJobs();
@@ -432,6 +433,125 @@ async function loadJobs() {
     `</tbody></table>` : `<div class="empty">ジョブはありません</div>`;
 }
 
+/* ---------------------------------------------------------------- notes */
+
+const noteState = { items: [], active: null, draft: null };
+
+async function loadNotes() {
+  noteState.items = await api(`${API}/notes`);
+  const box = $("#note-items");
+  box.innerHTML = noteState.items.length
+    ? noteState.items.map((n) => `
+        <button class="note-item ${noteState.active === n.id ? "active" : ""}" data-note="${esc(n.id)}">
+          ${esc(n.title)}
+          <span class="meta">${esc(n.created || "")} · ${esc(n.author)}</span>
+        </button>`).join("")
+    : `<p class="dim" style="padding:8px">まだノートはありません</p>`;
+  if (noteState.active) await openNote(noteState.active);
+}
+
+async function openNote(id) {
+  noteState.active = id;
+  document.querySelectorAll("[data-note]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.note === id));
+  const note = await api(`${API}/notes/${encodeURIComponent(id)}`);
+  $("#note-title").value = note.title;
+  $("#note-body").value = note.body;
+  renderNotePreview(note.rendered);
+}
+
+function renderNotePreview(rendered) {
+  const box = $("#note-preview");
+  if (!rendered) { box.hidden = true; return; }
+  box.hidden = false;
+  box.textContent = rendered.body;
+  if (rendered.unresolved && rendered.unresolved.length) {
+    box.textContent += `\n\n未解決の参照: ${rendered.unresolved.join(", ")}`;
+    box.style.color = "var(--color-semantic-error-1)";
+  } else {
+    box.style.color = "";
+  }
+}
+
+async function saveNote() {
+  const id = noteState.active;
+  const title = $("#note-title").value.trim();
+  const body = $("#note-body").value;
+  if (!id) {
+    const created = await api(`${API}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: state.project, title: title || "無題", body }),
+    });
+    noteState.active = created.id;
+  } else {
+    await api(`${API}/notes/${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: state.project, title, body }),
+    });
+  }
+  toast("ノートを保存しました");
+  await loadNotes();
+}
+
+async function newNote() {
+  const created = await api(`${API}/notes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project: state.project, title: "新しいノート", body: "" }),
+  });
+  noteState.active = created.id;
+  $("#note-title").value = created.title;
+  $("#note-body").value = "";
+  $("#note-preview").hidden = true;
+  await loadNotes();
+  $("#note-body").focus();
+}
+
+/* ---------------------------------------------------------------- workspace */
+
+async function openWorkspaceDialog() {
+  const dialog = $("#ws-dialog");
+  $("#ws-path").textContent = state.status?.root || "";
+  renderWorkspaceMembers();
+  dialog.showModal();
+}
+
+function renderWorkspaceMembers() {
+  $("#ws-members").innerHTML = (state.members || []).map((m) => `
+    <li>
+      <span class="nm mono">${esc(m.name)}</span>
+      ${m.ok ? `<span class="dim">${esc(m.plugin)}</span>`
+             : `<span class="bad">${esc(m.error)}</span>`}
+      <button class="link-btn" data-ws-remove="${esc(m.name)}" title="外す">✕</button>
+    </li>`).join("");
+}
+
+async function addWorkspaceMember(name) {
+  await api(`${API}/workspace/members`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  await loadProject(state.project);
+  renderWorkspaceMembers();
+  await loadTree();
+  toast(`${name} を追加しました`);
+}
+
+async function removeWorkspaceMember(name) {
+  await api(`${API}/workspace/members/${encodeURIComponent(name)}/remove`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  await loadProject(state.project);
+  renderWorkspaceMembers();
+  await loadTree();
+  toast(`${name} を外しました`);
+}
+
 /* ---------------------------------------------------------------- chat */
 
 function addMsg(role, text, cls = "") {
@@ -468,6 +588,7 @@ async function sendChat(text) {
 
 function initTabsNav() {
   ensureTab("records", "main", "記録");
+  ensureTab("notes", "main", "ノート");
   ensureTab("proposals", "main", "提案");
   ensureTab("jobs", "main", "ジョブ");
   activate(tabId(state.tabs[0]));
@@ -520,6 +641,24 @@ async function boot() {
     const fam = b.dataset.family;
     if (state.hidden.has(fam)) state.hidden.delete(fam); else state.hidden.add(fam);
     void loadRecords();
+  });
+
+  $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));
+  $("#note-new").addEventListener("click", () => void newNote().catch((e) => toast(e.message)));
+  $("#note-body").addEventListener("input", () => { $("#note-preview").hidden = true; });
+
+  $("#ws-edit").addEventListener("click", () => void openWorkspaceDialog());
+  $("#ws-close").addEventListener("click", () => $("#ws-dialog").close());
+  $("#ws-add").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("#ws-name").value.trim();
+    if (!name) return;
+    $("#ws-name").value = "";
+    void addWorkspaceMember(name).catch((err) => toast(err.message));
+  });
+  $("#ws-members").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-ws-remove]");
+    if (b) void removeWorkspaceMember(b.dataset.wsRemove).catch((err) => toast(err.message));
   });
 
   $("#chat-form").addEventListener("submit", (ev) => {

@@ -24,9 +24,10 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import manifest as manifest_mod
+from .. import notes as notes_mod
 from .. import proposal as proposal_mod
 from .. import registry, report
 from ..plugin import load as load_plugin
@@ -110,6 +111,81 @@ class App:
     def file(self, project_name: str, path: str) -> dict:
         project = self.project(project_name)
         return files_mod.read_file(project.root, path)
+
+    # -------------------------------------------------- notes
+
+    def notes(self, project_name: str = "") -> list[dict]:
+        project = self.project(project_name)
+        return [n.as_dict() for n in notes_mod.discover(project.root)]
+
+    def note(self, project_name: str, note_id: str, *, rendered: bool = True) -> dict | None:
+        project = self.project(project_name)
+        note = notes_mod.load(project.root, note_id)
+        if note is None:
+            return None
+        payload = note.as_dict()
+        if rendered:
+            plugin = load_plugin(project.plugin)
+            with closing(self.conn(project)) as db:
+                payload["rendered"] = notes_mod.resolve(note.body, db, project.name, plugin)
+        return payload
+
+    def create_note(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        title = (payload.get("title") or "").strip()
+        if not title:
+            return {"error": "title is required"}
+        note = notes_mod.create(project.root, title, body=payload.get("body", ""),
+                                author=payload.get("author", "human"),
+                                note_id=payload.get("id"))
+        self.bus.publish("note.created", project=project.name, id=note.path.stem)
+        return note.as_dict()
+
+    def save_note(self, note_id: str, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        note = notes_mod.load(project.root, note_id)
+        if note is None:
+            return {"error": "not found"}
+        saved = notes_mod.save(note, title=payload.get("title"), body=payload.get("body"))
+        self.bus.publish("note.saved", project=project.name, id=saved.path.stem)
+        return saved.as_dict()
+
+    # -------------------------------------------------- workspace
+
+    def add_member(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        if self.workspace is None:
+            return {"error": "this server was started in a single project, not a workspace"}
+        name = (payload.get("name") or "").strip()
+        if not name:
+            return {"error": "name is required"}
+        workspace_mod.add_member(self.root, name)
+        self._reload_workspace()
+        self.bus.publish("workspace.changed", added=name)
+        return {"members": self.members}
+
+    def remove_member(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        if self.workspace is None:
+            return {"error": "not a workspace"}
+        workspace_mod.remove_member(self.root, (payload.get("name") or "").strip())
+        self._reload_workspace()
+        self.bus.publish("workspace.changed", removed=payload.get("name", ""))
+        return {"members": self.members}
+
+    def _reload_workspace(self) -> None:
+        self.workspace = workspace_mod.load(self.root)
+        self.members = [
+            {"name": m.name, "path": str(m.path), "ok": m.ok, "error": m.error,
+             "plugin": m.project.plugin if m.ok else ""}
+            for m in self.workspace.members
+        ]
 
     # -------------------------------------------------- chat
 
@@ -319,9 +395,15 @@ def make_handler(app: App):
                 if path == "/api/proposals":
                     return self._json(app.proposals(project))
                 if path.startswith("/api/record/"):
-                    detail = app.record(path[len("/api/record/"):], project)
+                    detail = app.record(unquote(path[len("/api/record/"):]), project)
                     return self._json(detail or {"error": "not found"},
                                       200 if detail else 404)
+                if path == "/api/notes":
+                    return self._json(app.notes(project))
+                if path.startswith("/api/notes/"):
+                    note_id = unquote(path[len("/api/notes/"):])
+                    note = app.note(project, note_id)
+                    return self._json(note or {"error": "not found"}, 200 if note else 404)
                 if path == "/api/tree":
                     return self._json(app.tree(project, query.get("path", "")))
                 if path == "/api/file":
@@ -329,7 +411,7 @@ def make_handler(app: App):
                 if path == "/api/jobs":
                     return self._json([j.as_dict() for j in app.queue.all()])
                 if path.startswith("/api/jobs/"):
-                    job = app.queue.get(path.rsplit("/", 1)[-1])
+                    job = app.queue.get(unquote(path.rsplit("/", 1)[-1]))
                     return self._json(job.as_dict() if job else {"error": "not found"},
                                       200 if job else 404)
                 if path == "/api/events":
@@ -349,6 +431,12 @@ def make_handler(app: App):
             try:
                 if path == "/api/file":
                     return self._json(app.save_file(body))
+                if path == "/api/notes":
+                    return self._json(app.create_note(body))
+                if path.startswith("/api/notes/"):
+                    return self._json(app.save_note(unquote(path[len("/api/notes/"):]), body))
+                if path == "/api/workspace/members":
+                    return self._json(app.add_member(body))
                 if path == "/api/chat":
                     return self._json(app.chat(body))
                 if path == "/api/jobs":
@@ -356,6 +444,8 @@ def make_handler(app: App):
                 if path.startswith("/api/jobs/") and path.endswith("/cancel"):
                     job_id = path.split("/")[-2]
                     return self._json(app.cancel(job_id))
+                if path.startswith("/api/workspace/members/") and path.endswith("/remove"):
+                    return self._json(app.remove_member({"name": unquote(path.split("/")[-2])}))
                 if path == "/api/proposals/promote":
                     return self._json(app.proposals_promote(body))
             except manifest_mod.ManifestError as exc:

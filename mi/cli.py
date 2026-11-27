@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import __version__
 from . import manifest as manifest_mod
+from . import notes as notes_mod
 from . import optimize, policy, proposal as proposal_mod, registry, report, runner, scaffold, workspace as workspace_mod
 from .plugin import ExecContext, load as load_plugin
 from .record import RecordError, discover, write_record
@@ -909,6 +910,43 @@ def cmd_promote(args) -> int:
     return 0
 
 
+def cmd_note(args) -> int:
+    """Create, list, or show lab notes (records-backed prose)."""
+    project = _project(args)
+    plugin = load_plugin(project.plugin)
+
+    if args.action == "list" or (args.action is None and not args.id and not args.new):
+        items = notes_mod.discover(project.root)
+        emit([n.as_dict() | {"body": None} for n in items], args.json,
+             lambda rows: [print(f"{r['id']:<32} {r['created'] or '—':<12} {r['author']:<6} {r['title']}")
+                           for r in rows] or print("(no notes)"))
+        return 0
+
+    if args.new:
+        note = notes_mod.create(project.root, args.new, body=args.body or "",
+                                author=args.author or "human")
+        emit(note.as_dict(), args.json, lambda n: print(f"created notes/{n['id']}.md"))
+        return 0
+
+    note = notes_mod.load(project.root, args.id)
+    if note is None:
+        print(f"no such note: {args.id}", file=sys.stderr)
+        return 1
+    db = _db(project)
+    try:
+        resolved = notes_mod.resolve(note.body, db, project.name, plugin)
+    finally:
+        db.close()
+    payload = {**note.as_dict(), "rendered": resolved}
+    def pretty(p):
+        print(p["rendered"]["body"])
+        if p["rendered"]["unresolved"]:
+            print(f"\n未解決の参照 {len(p['rendered']['unresolved'])} 件: "
+                  + ", ".join(p["rendered"]["unresolved"]), file=sys.stderr)
+    emit(payload, args.json, pretty)
+    return 3 if resolved["unresolved"] else 0
+
+
 def cmd_report(args) -> int:
     project = _project(args)
     plugin = load_plugin(project.plugin)
@@ -1049,6 +1087,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("methods", help="list the models/methods present in the records")
     s.set_defaults(func=cmd_methods)
+
+    s = sub.add_parser("note", help="list, create, or render a lab note")
+    s.add_argument("action", nargs="?", choices=["list", "show"], help="default: list, or show with an id")
+    s.add_argument("id", nargs="?")
+    s.add_argument("--new", metavar="TITLE")
+    s.add_argument("--body", default="")
+    s.add_argument("--author")
+    s.set_defaults(func=cmd_note)
 
     s = sub.add_parser("report", help="generate a note (and optionally a deck)")
     s.add_argument("--metric")
