@@ -60,12 +60,32 @@ def test_open_adds_a_root(two_roots, tmp_path):
     assert "extra" in [r.id for r in spaces.all()]
 
 
-def test_open_refuses_a_directory_that_is_not_a_project(two_roots, tmp_path):
-    spaces = workspaces.Workspaces([two_roots / "lab-a"])
+def test_any_directory_can_be_opened_as_files(tmp_path):
+    """Like an editor: a folder without a manifest is still openable."""
+    spaces = workspaces.Workspaces([tmp_path])
+    bare = tmp_path / "plain"
+    bare.mkdir()
+    (bare / "notes.txt").write_text("x")
+    root = spaces.open(bare)
+    assert root.kind == "bare" and root.ok
+    # a synthetic project keeps files/editor working
+    project = spaces.project(root.id)
+    assert project.root == bare.resolve()
+    assert project.stages == {}
+
+
+def test_open_can_require_a_manifest(tmp_path):
+    spaces = workspaces.Workspaces([tmp_path])
     junk = tmp_path / "junk"
     junk.mkdir()
     with pytest.raises(workspaces.WorkspaceError):
-        spaces.open(junk)
+        spaces.open(junk, require_manifest=True)
+
+
+def test_nonexistent_directory_is_refused(tmp_path):
+    spaces = workspaces.Workspaces([tmp_path])
+    with pytest.raises(workspaces.WorkspaceError, match="not found"):
+        spaces.open(tmp_path / "nope")
 
 
 def test_duplicate_directory_names_get_distinct_ids(tmp_path):
@@ -118,5 +138,69 @@ def test_server_open_requires_write(two_roots, tmp_path):
     app = App(roots=[two_roots / "lab-a"], allow_write=False)
     try:
         assert "read-only" in app.open_workspace({"path": str(tmp_path)})["error"]
+    finally:
+        app.queue.stop()
+
+
+def test_bare_folder_serves_files_but_has_no_stages(tmp_path):
+    from mi.server.http import App
+    bare = tmp_path / "plain"
+    bare.mkdir()
+    (bare / "README.md").write_text("hello\n")
+    app = App(roots=[bare], allow_write=True)
+    try:
+        root = app.active_root
+        assert root.kind == "bare"
+        status = app.status()
+        assert status["stages"] == [] and status["records"] == 0
+        assert [e["name"] for e in app.tree()["entries"]] == ["README.md"]
+        assert app.file("", "README.md")["text"] == "hello\n"
+    finally:
+        app.queue.stop()
+
+
+def test_browse_lists_directories_and_flags_manifests(tmp_path):
+    from mi.server.http import App
+    scaffold.create(tmp_path / "proj", "proj")
+    workspace_root = tmp_path / "lab"
+    scaffold.create(workspace_root / "one", "one")
+    workspace.write(workspace_root, "lab", ["one"])
+    app = App(roots=[tmp_path / "proj"], allow_write=True)
+    try:
+        listing = app.browse(str(tmp_path))
+        by_name = {e["name"]: e for e in listing["entries"]}
+        assert by_name["proj"]["manifest"] is True
+        assert by_name["lab"]["workspace"] is True
+    finally:
+        app.queue.stop()
+
+
+def test_browse_survives_an_unreadable_child(tmp_path):
+    """One unreadable entry must not hide the whole directory."""
+    from mi.server.http import App
+    (tmp_path / "ok").mkdir()
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    blocked.chmod(0o000)
+    app = App(roots=[tmp_path / "ok"], allow_write=True)
+    try:
+        names = [e["name"] for e in app.browse(str(tmp_path))["entries"]]
+        assert "ok" in names
+    finally:
+        blocked.chmod(0o755)
+        app.queue.stop()
+
+
+def test_open_any_folder_then_switch_back(two_roots, tmp_path):
+    from mi.server.http import App
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    app = App(roots=[two_roots / "lab-a"], allow_write=True)
+    try:
+        app.open_workspace({"path": str(plain)})
+        app.activate_workspace("plain")
+        assert app.active_root.kind == "bare"
+        app.activate_workspace("lab-a")
+        assert app.active_root.kind == "workspace"
     finally:
         app.queue.stop()

@@ -167,11 +167,18 @@
 
   <ul class="ws-roots" id="ws-roots"></ul>
 
-  <form id="ws-open" class="ws-add">
-    <input id="ws-open-path" placeholder="パス（例: ~/MI）" />
-    <button class="btn" type="submit">開く</button>
-  </form>
-  <p class="dim small">サーバが起動時に許可した場所と、ここで開いた場所だけが使えます。</p>
+  <div class="picker">
+    <div class="picker-bar">
+      <button class="btn" type="button" id="pick-up" title="上へ">↑</button>
+      <input id="pick-path" class="picker-path mono" aria-label="ディレクトリ" />
+      <button class="btn" type="button" id="pick-go">移動</button>
+    </div>
+    <ul class="picker-list" id="pick-list"></ul>
+    <div class="picker-actions">
+      <span class="dim small" id="pick-status"></span>
+      <button class="btn primary" type="button" id="pick-open">このフォルダを開く</button>
+    </div>
+  </div>
 
   <h3 class="ws-sub">このワークスペースのプロジェクト</h3>
   <ul class="ws-members" id="ws-members"></ul>

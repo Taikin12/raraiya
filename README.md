@@ -154,22 +154,30 @@ Set `plugin = "plating"` in `mi.toml` and it is picked up from `<project>/plugin
 without installing anything. A project plugin shadows a bundled one of the same
 name, so you can fork `her` locally instead of patching the harness.
 
-## Several workspaces in one server
+## Workspaces: open a folder, switch, come back
 
-code-server lets you open any folder. That is wrong here: the file API would
-then read anything the process can read. Instead the server opens a fixed set of
-roots and the UI switches between them.
+Like an editor. The sidebar header opens a folder picker: navigate to any
+directory and open it. Switching changes what the tree, editor, records, notes
+and settings act on.
+
+A folder can be three things, and the picker marks them:
+
+| mark | meaning |
+| --- | --- |
+| ◆ workspace | has `mi.workspace.toml` — several projects |
+| ● project | has `mi.toml` — one project with stages |
+| ▸ plain folder | neither; files and the editor work, there is just nothing declared |
+
+Opening a plain folder is deliberate: half of "use this for my project" is
+reading and editing files before a manifest exists.
 
 ```bash
-mi serve -w ~/MI -w ~/other-project --allow-write
+mi serve -w ~/MI --allow-write      # start with one root and allow opening others
 ```
 
-Each `-w` is a workspace (`mi.workspace.toml`) or a single project
-(`mi.toml`). The UI lists them, and switching changes what the tree, records,
-notes and settings act on. A path that was not opened on the command line is
-unreachable, so "open folder" is a deploy decision rather than a click — with
-`--allow-write` the `POST /api/workspaces/open` endpoint can add one at runtime,
-which is why write access is the flag that matters.
+Roots opened at runtime are kept for the life of the process; `-w` sets the ones
+available immediately. Opening a folder needs `--allow-write`, since it widens
+what the file API can reach.
 
 ## Web UI
 

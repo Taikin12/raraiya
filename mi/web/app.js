@@ -537,8 +537,39 @@ async function openWorkspaceDialog() {
       </button>
     </li>`).join("");
   renderWorkspaceMembers();
+  if (!picker.path) {
+    const home = (data.roots.find((r) => r.active) || {}).path || "";
+    await browse(home ? home.replace(/\/[^/]+$/, "") : "").catch(() => {});
+  }
   $("#ws-dialog").showModal();
   $("#ws-btn").setAttribute("aria-expanded", "true");
+}
+
+const picker = { path: "", parent: null };
+
+async function browse(path = "") {
+  const data = await api(`${API}/workspaces/browse?path=${encodeURIComponent(path)}`);
+  picker.path = data.path;
+  picker.parent = data.parent;
+  $("#pick-path").value = data.path;
+  $("#pick-up").disabled = !data.parent;
+  const entries = data.entries || [];
+  $("#pick-list").innerHTML = entries.length
+    ? entries.map((e) => `
+        <li>
+          <button class="pick-item" data-pick="${esc(e.path)}" data-manifest="${e.manifest}">
+            <span class="ic">${e.workspace ? "◆" : e.manifest ? "●" : "▸"}</span>
+            <span class="nm">${esc(e.name)}</span>
+            ${e.workspace ? `<span class="tag">workspace</span>`
+              : e.manifest ? `<span class="tag">project</span>` : ""}
+          </button>
+        </li>`).join("")
+    : `<li class="dim small" style="padding:8px">サブディレクトリはありません</li>`;
+  $("#pick-status").textContent = "";
+}
+
+async function openPickerAt(path) {
+  await browse(path);
 }
 
 async function switchWorkspace(id) {
@@ -917,12 +948,39 @@ async function boot() {
       void switchWorkspace(b.dataset.root).catch((err) => toast(err.message));
     }
   });
-  $("#ws-open").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const path = $("#ws-open-path").value.trim();
-    if (!path) return;
-    $("#ws-open-path").value = "";
-    void openWorkspace(path).catch((err) => toast(err.message));
+  $("#pick-up").addEventListener("click", () => {
+    if (picker.parent) void openPickerAt(picker.parent).catch((e) => toast(e.message));
+  });
+  $("#pick-go").addEventListener("click", () => {
+    const path = $("#pick-path").value.trim();
+    if (path) void openPickerAt(path).catch((e) => toast(e.message));
+  });
+  $("#pick-path").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      const path = $("#pick-path").value.trim();
+      if (path) void openPickerAt(path).catch((e) => toast(e.message));
+    }
+  });
+  $("#pick-list").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-pick]");
+    if (!b) return;
+    if (b.dataset.manifest === "true") {
+      $("#pick-status").textContent = `${b.dataset.pick} を開けます`;
+      $("#pick-list").querySelectorAll(".pick-item").forEach((el) =>
+        el.classList.toggle("active", el === b));
+      picker.selected = b.dataset.pick;
+      return;
+    }
+    void openPickerAt(b.dataset.pick).catch((e) => toast(e.message));
+  });
+  $("#pick-list").addEventListener("dblclick", (ev) => {
+    const b = ev.target.closest("[data-pick]");
+    if (b) void openWorkspace(b.dataset.pick).catch((e) => toast(e.message));
+  });
+  $("#pick-open").addEventListener("click", () => {
+    const path = picker.selected || picker.path;
+    if (path) void openWorkspace(path).catch((e) => toast(e.message));
   });
   $("#ws-add").addEventListener("submit", (ev) => {
     ev.preventDefault();

@@ -88,14 +88,58 @@ class App:
         self.bus.publish("workspace.reloaded", id=root_id)
         return self.workspaces()
 
+    def browse(self, path: str = "") -> dict:
+        """List subdirectories so the UI can navigate like a folder picker.
+
+        Deliberately directories only, and only under a path the user typed:
+        this is navigation, not a general filesystem reader. Files are served by
+        /api/file once a root is open.
+        """
+        base = Path(path).expanduser() if path else Path.home()
+        try:
+            base = base.resolve()
+        except OSError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        if not base.is_dir():
+            raise WorkspaceError(f"{base} is not a directory")
+        try:
+            children = sorted(base.iterdir(), key=lambda p: p.name.lower())
+        except PermissionError as exc:
+            raise WorkspaceError(f"cannot read {base}") from exc
+
+        entries = []
+        for child in children:
+            if child.name.startswith("."):
+                continue
+            # One unreadable entry (a root-owned directory in /tmp, a broken
+            # mount) must not hide the rest of the list.
+            try:
+                if not child.is_dir():
+                    continue
+                manifest = (child / "mi.toml").is_file()
+                wsp = (child / "mi.workspace.toml").is_file()
+            except OSError:
+                continue
+            entries.append({
+                "name": child.name,
+                "path": str(child),
+                "manifest": manifest or wsp,
+                "workspace": wsp,
+            })
+        return {
+            "path": str(base),
+            "parent": str(base.parent) if base.parent != base else None,
+            "entries": entries,
+        }
+
     def open_workspace(self, payload: dict) -> dict:
         if not self.allow_write:
             return {"error": "read-only server (start with --allow-write)"}
         path = (payload.get("path") or "").strip()
         if not path:
             return {"error": "path is required"}
-        self.spaces.open(Path(path).expanduser())
-        self.bus.publish("workspace.opened", path=path)
+        root = self.spaces.open(Path(path).expanduser())
+        self.bus.publish("workspace.opened", path=path, id=root.id)
         return self.workspaces()
 
     # -------------------------------------------------- projects
@@ -462,6 +506,8 @@ def make_handler(app: App):
                                       200 if detail else 404)
                 if path == "/api/workspaces":
                     return self._json(app.workspaces())
+                if path == "/api/workspaces/browse":
+                    return self._json(app.browse(query.get("path", "")))
                 if path == "/api/settings":
                     return self._json(app.settings(project, root_id))
                 if path == "/api/notes":

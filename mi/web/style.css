@@ -370,3 +370,29 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
 .ws-roots .p { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
 .ws-roots .bad { color: var(--color-semantic-error-1); font-size: 11px; }
 .ws-sub { font-size: 12px; margin: 16px 0 4px; color: var(--dim); font-weight: 400; }
+
+/* ---------------------------------------------------------------- folder picker */
+
+.picker { margin: 10px 0 6px; display: flex; flex-direction: column; gap: 6px; }
+.picker-bar { display: flex; gap: 4px; align-items: center; }
+.picker-path {
+  flex: 1; font: 12px var(--font-family-mono); padding: 5px 8px;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  background: var(--bg); color: var(--fg); min-width: 0;
+}
+.picker-list {
+  list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+}
+.pick-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  border: 0; background: none; font: inherit; font-size: 13px; color: var(--fg);
+  cursor: pointer; padding: 5px 10px; text-align: left;
+}
+.pick-item:hover { background: var(--accent-soft); }
+.pick-item.active { background: var(--accent-soft); font-weight: 700; }
+.pick-item .ic { color: var(--dim); width: 14px; text-align: center; }
+.pick-item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-item .tag { margin-left: auto; }
+.picker-actions { display: flex; align-items: center; gap: 10px; }
+.picker-actions .dim { flex: 1; }
