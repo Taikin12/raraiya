@@ -18,6 +18,11 @@ const esc = (s) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
   );
 
+/* API paths are relative to the document so the viewer works both at "/" and
+ * behind a prefix such as "/mi/" (Caddy's handle_path strips the prefix before
+ * the request reaches this server). */
+const API = "api";
+
 function withProject(path) {
   if (!state.project) return path;
   const sep = path.includes("?") ? "&" : "?";
@@ -90,7 +95,7 @@ function dopantPct(params) {
 /* ---------------------------------------------------------------- chart */
 
 const W = 900, H = 420;
-const PAD = { l: 96, r: 72, t: 24, b: 64 };
+const PAD = { l: 96, r: 72, t: 26, b: 92 };
 
 function niceTicks(min, max, count = 5) {
   if (!isFinite(min) || !isFinite(max)) return [min];
@@ -148,6 +153,10 @@ function renderChart(rows, metric, unit) {
   let xmin = Math.min(...pts.map((p) => p.x));
   let xmax = Math.max(...pts.map((p) => p.x));
   if (xmax === xmin) { xmin -= 1; xmax += 1; }
+  // Keep the first and last x tick off the y axis / frame edge; otherwise the
+  // y tick label and the x tick label collide in the corner.
+  const xpad = (xmax - xmin) * (axis === "composition" ? 0.08 : 0.05);
+  xmin -= xpad; xmax += xpad;
 
   const iw = W - PAD.l - PAD.r, ih = H - PAD.t - PAD.b;
   const X = (x) => PAD.l + ((x - xmin) / (xmax - xmin)) * iw;
@@ -167,7 +176,7 @@ function renderChart(rows, metric, unit) {
   );
   parts.push(
     xticks.map((v) =>
-      `<text class="tick" x="${X(v)}" y="${H - PAD.b + 20}" text-anchor="middle">${tickFmt(v, xstep)}</text>`
+      `<text class="tick" x="${X(v)}" y="${H - PAD.b + 32}" text-anchor="middle">${tickFmt(v, xstep)}</text>`
     ).join("")
   );
   if (ymin <= 0 && ymax >= 0) {
@@ -175,7 +184,7 @@ function renderChart(rows, metric, unit) {
   }
   parts.push(
     `<line class="axis" x1="${PAD.l}" x2="${W - PAD.r}" y1="${PAD.t + ih}" y2="${PAD.t + ih}"/>`,
-    `<text class="axis-lbl" x="${PAD.l + iw / 2}" y="${H - 10}" text-anchor="middle">${esc(X_LABEL[axis])}</text>`,
+    `<text class="axis-lbl" x="${PAD.l + iw / 2}" y="${H - 12}" text-anchor="middle">${esc(X_LABEL[axis])}</text>`,
     `<text class="axis-lbl" x="20" y="${PAD.t + ih / 2}" text-anchor="middle"
        transform="rotate(-90 20 ${PAD.t + ih / 2})">${esc(metric)}${unit ? ` [${esc(unit)}]` : ""}</text>`
   );
@@ -191,7 +200,7 @@ function renderChart(rows, metric, unit) {
     const near = X(p.x) > PAD.l + iw * 0.75;
     const label = showLabels
       ? `<text class="lbl" x="${X(p.x) + (near ? -8 : 8)}" y="${Y(p.value) + 4}"
-           text-anchor="${near ? "end" : "start"}">${esc(p.record)}</text>`
+           text-anchor="${near ? "end" : "start"}">${esc(p.label || p.record)}</text>`
       : "";
     const sel = state.selected === p.record ? " sel" : "";
     parts.push(
@@ -251,7 +260,7 @@ function renderTable(grouped, unit) {
       const sd = r.sd != null ? ` ± ${fmt(r.sd)}` : "";
       const n = r.n ? `<span class="tag">n=${r.n}</span>` : "";
       return `<tr data-record="${esc(r.record)}" class="${state.selected === r.record ? "sel" : ""}">
-        <td class="mono">${esc(r.record)}</td>
+        <td class="mono" title="${esc(r.record)}">${esc(r.label || r.record)}</td>
         <td>${esc(composition(r.params))}${n}</td>
         <td class="num">${esc(fmt(r.value, unit))}${sd}</td>
         <td>${esc(r.site || "—")}</td>
@@ -278,7 +287,7 @@ async function loadSeries() {
   const q = new URLSearchParams({ metric });
   if (method) q.set("method", method);
   try {
-    const data = await getJSON(`/api/series?${q}`);
+    const data = await getJSON(`${API}/series?${q}`);
     state.series = data;
     const grouped = $("#grouped").checked ? data.grouped : data.rows;
     const unit = data.rows[0]?.unit || "";
@@ -296,7 +305,7 @@ async function loadSeries() {
 
 async function loadProposals() {
   try {
-    const items = await getJSON("/api/proposals");
+    const items = await getJSON(`${API}/proposals`);
     const box = $("#proposals");
     if (!items.length) {
       box.innerHTML = `<div class="empty">提案はありません。<br><code>mi propose --metric dG_H</code> で生成できます。</div>`;
@@ -342,7 +351,7 @@ function renderProjectPicker(s) {
 }
 
 async function loadStatus() {
-  const s = await getJSON("/api/status");
+  const s = await getJSON(`${API}/status`);
   state.status = s;
   state.project = s.project;
   renderProjectPicker(s);
@@ -353,7 +362,7 @@ async function loadStatus() {
 }
 
 async function loadMetrics() {
-  const metrics = await getJSON("/api/metrics");
+  const metrics = await getJSON(`${API}/metrics`);
   state.metrics = metrics;
   const order = ["dG_H", "dG_OH", "dG_H2O", "D", "Ea", "dE_H"];
   metrics.sort((a, b) => {
@@ -431,7 +440,7 @@ async function selectRecord(id) {
   renderChart(grouped, state.series.metric, state.series.rows[0]?.unit || "");
   renderTable(grouped, state.series.rows[0]?.unit || "");
   try {
-    const d = await getJSON(`/api/record/${encodeURIComponent(id)}`);
+    const d = await getJSON(`${API}/record/${encodeURIComponent(id)}`);
     const metrics = d.metrics.map((m) => `${m.name}=${fmt(m.value, m.unit)}`).join("  ");
     toast(`${d.record}  ${metrics}`);
   } catch {

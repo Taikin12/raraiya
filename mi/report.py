@@ -65,6 +65,17 @@ def _is_ref(plugin: Plugin, row: dict) -> bool:
     return surface in {r.lower() for r in getattr(plugin, "references", set())}
 
 
+def _label(row: dict) -> str:
+    """A short, human name for a row: the condition, not the file path."""
+    params = row.get("params") or {}
+    return str(
+        params.get("surface")
+        or params.get("composition")
+        or params.get("source", "").split("/")[-1]
+        or row.get("record", "")
+    )
+
+
 def group(rows: list[dict], plugin: Plugin) -> list[dict]:
     """Collapse replicate records into one entry per condition.
 
@@ -89,7 +100,9 @@ def group(rows: list[dict], plugin: Plugin) -> list[dict]:
             # which is not an ensemble — it is a category error.
             buckets.setdefault((row.get("method") or "", key), []).append(row)
 
-    out = list(ungrouped)
+    out = []
+    for row in ungrouped:
+        out.append({**row, "label": _label(row)})
     for (method, key), members in buckets.items():
         values = [m["value"] for m in members if m.get("value") is not None]
         if not values:
@@ -101,12 +114,13 @@ def group(rows: list[dict], plugin: Plugin) -> list[dict]:
             sd = var ** 0.5
         if len(members) == 1:
             # Nothing to average; keep the real record id so the note can cite it.
-            out.extend(members)
+            out.append({**members[0], "label": _label(members[0])})
             continue
         best_member = min(members, key=lambda m: abs(m["value"]))
         out.append(
             {
                 **best_member,
+                "label": key,
                 "record": f"{key} [{method}]" if method else key,
                 "value": mean,
                 "sd": sd,

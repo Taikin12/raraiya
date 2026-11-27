@@ -360,7 +360,15 @@ def cmd_serve(args) -> int:
             self.wfile.write(data)
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"mi serve: http://{args.host}:{args.port}/  ({project.name}, {project.root})")
+    print(f"mi serve: http://{args.host}:{args.port}/  ({ws_name} / {project.name})")
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        # Be explicit: this page has no authentication of its own. It is meant to
+        # sit behind a reverse proxy that terminates TLS and enforces access.
+        print(
+            f"  listening beyond loopback; put this behind an authenticating proxy "
+            f"(the viewer itself has no auth)",
+            file=sys.stderr,
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
