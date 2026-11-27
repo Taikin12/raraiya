@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.8.0] - Wave 2: limits and the watchdog
+
+### Hard limits (policy)
+
+- `max_attempts` and `max_total_min` per stage, settable in `mi.toml`; defaults
+  are 1 attempt and 240 minutes. Attempts are counted from `execs/*/exec.json`,
+  so a loop of failures is what trips it.
+- Both are checked **before approval**: a signature is authority, not a budget
+  waiver, and no approval should authorise a runaway loop.
+- `Verdict` now carries attempt / spent / limits so `mi plan` can explain itself.
+
+### Watchdog
+
+Three failure modes, two of which the exit code cannot see:
+
+- `crash` — nonzero exit;
+- `vanished` — pid gone with no exit code (the specified case);
+- `stalled` — running but no heartbeat for 15 minutes;
+- `suspicious` — the run **succeeds** and logs a physically impossible number.
+
+That last one is the reason this exists: a collapsed slab exits 0 and reports
+-8.8 eV, and a job list shows it as fine. The bounds are the plugin's own, so
+there is one definition of "impossible", not two.
+
+The model is not in the loop by default. Rules detect; then `watchdog.diagnose`
+calls the agent **once** per anomaly, and only inside a budget
+(`MI_MAX_DIAGNOSES_PER_JOB`, default 2; `MI_MAX_DIAGNOSES_PER_HOUR`, default 10).
+Without an agent it says so rather than inventing a diagnosis. The prompt tells
+it not to run anything; its suggestions go through the same policy as any run.
+
+Fixed: `bus.publish("job.anomaly", **anomaly.as_dict())` collided with publish's
+own `kind` parameter; the anomaly kind is now namespaced as `anomaly`. The job's
+`exit_code` was being lost on failure (reported -1); the worker's return value
+now reaches the job record, and a cancelled run reports `cancelled`.
+
+267 tests, including end-to-end: a stage that logs -8.85 eV raises
+`job.anomaly` / `job.diagnosis` over SSE, and a clean -0.46 eV run stays quiet.
+
 ## [0.7.2] - Wave 1.3: the worker publishes while the job runs
 
 The worker used to run a stage to completion and then publish the last 40 lines.

@@ -18,7 +18,7 @@ from __future__ import annotations
 import threading
 import time
 
-from .. import manifest, runner
+from .. import manifest, policy, runner, watchdog
 from .. import registry
 from ..plugin import ExecContext, load as load_plugin
 from ..record import write_record
@@ -39,11 +39,13 @@ class Runner:
     workspace is active; the runner does not need to guess."""
 
     def __init__(self, app, bus: Bus, *, collect: bool = True,
-                 poll_seconds: float = POLL_SECONDS):
+                 poll_seconds: float = POLL_SECONDS, watch: bool = True):
         self.app = app
         self.bus = bus
         self.collect = collect
         self.poll_seconds = poll_seconds
+        self.watch = watch
+        self.budget = policy.DiagnosticBudget()
         self._lock = threading.Lock()
 
     def project(self, name: str, root_id: str = "") -> manifest.Project:
@@ -77,6 +79,9 @@ class Runner:
         if state is None:  # cancelled before it finished
             return 130
 
+        if self.watch:
+            self._inspect(job, project, stage.name, state, record)
+
         if state.state != runner.DONE:
             self.bus.publish("job.log", id=job.id, exec=record.exec_id,
                              exit_code=state.exit_code, log=[], reason=state.reason)
@@ -97,6 +102,39 @@ class Runner:
         if self.collect:
             self._collect(project, stage.name, result)
         return 0
+
+    # -------------------------------------------------- watching
+
+    def _inspect(self, job: Job, project, stage: str, state, record) -> None:
+        """Rule-based check on the finished run; the agent is called only if it fires."""
+        plugin = load_plugin(project.plugin)
+        heartbeat_age = (time.time() - job.last_heartbeat) if job.last_heartbeat else 0.0
+        anomaly = watchdog.from_state(
+            state=state.state,
+            exit_code=state.exit_code,
+            reason=state.reason,
+            log_tail=self._trim(job.log),
+            heartbeat_age=heartbeat_age,
+        )
+        if anomaly is None:
+            return
+
+        payload = anomaly.as_dict()
+        # `kind` is the event kind in publish(); the anomaly's own kind must be
+        # namespaced or it collides and raises TypeError.
+        self.bus.publish("job.anomaly", id=job.id, exec=record.exec_id,
+                         anomaly=payload["kind"], detail=payload["detail"],
+                         values=payload["values"], log_tail=payload["log_tail"])
+        diagnosis = watchdog.diagnose(
+            self.app.agent, anomaly, stage=stage, project=project.name,
+            budget=self.budget, job_id=job.id,
+        )
+        if diagnosis.skipped:
+            self.bus.publish("job.diagnosis", id=job.id, skipped=diagnosis.skipped,
+                             budget=diagnosis.budget)
+        else:
+            self.bus.publish("job.diagnosis", id=job.id, reply=diagnosis.reply,
+                             budget=diagnosis.budget)
 
     # -------------------------------------------------- the loop
 

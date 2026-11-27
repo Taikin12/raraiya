@@ -42,6 +42,9 @@ class Stage:
     params: dict = field(default_factory=dict)
     #: name in ~/.mi-harness/compute_nodes.json; overrides the target's kind
     node: str = ""
+    #: retry ceiling and cumulative cost ceiling for this stage (0 = default)
+    max_attempts: int = 0
+    max_total_min: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,8 @@ def load(path: Path | str | None = None) -> Project:
             outputs=_as_tuple(spec.get("outputs")),
             params=dict(spec.get("params") or {}),
             node=str(spec.get("node", "")),
+            max_attempts=int(spec.get("max_attempts", 0) or 0),
+            max_total_min=float(spec.get("max_total_min", 0) or 0),
         )
 
     return Project(

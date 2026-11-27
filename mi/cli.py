@@ -243,6 +243,15 @@ def _watch_job(client, args) -> int:
             # A quiet job should still look alive.
             print(f"  … {payload.get('elapsed', 0)}s", file=sys.stderr)
 
+        elif kind == "job.anomaly":
+            print(f"\n[{payload.get('anomaly')}] {payload.get('detail')}", file=sys.stderr)
+
+        elif kind == "job.diagnosis":
+            if payload.get("skipped"):
+                print(f"  診断なし: {payload['skipped']}", file=sys.stderr)
+            elif payload.get("reply"):
+                print(f"  診断: {payload['reply']}", file=sys.stderr)
+
         elif kind == "job.cancelled":
             print(f"{job_id}: cancelled", file=sys.stderr)
 

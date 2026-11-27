@@ -216,3 +216,37 @@ def test_events_last_id_matches_the_bus(app):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_watchdog_fires_on_a_suspicious_log_value(app):
+    """A run that exits 0 but logs an impossible number must be noticed."""
+    set_stage_cmd(app, "print('relaxed')\nprint('dG_H = -8.85')\n")
+    job = app.queue.submit("proj", "run", ["x"], {})
+    events = collect(app.bus, lambda es: any(
+        e.kind == "job.diagnosis" and e.payload.get("id") == job.id for e in es),
+        timeout=25)
+    anomalies = [e for e in events if e.kind == "job.anomaly"]
+    assert anomalies, "expected a job.anomaly event"
+    assert anomalies[0].payload["anomaly"] == "suspicious"
+    # no agent attached: the diagnosis must say so rather than invent one
+    diag = [e for e in events if e.kind == "job.diagnosis"]
+    assert diag and "未接続" in diag[0].payload.get("skipped", "")
+
+
+def test_watchdog_stays_quiet_on_a_clean_run(app):
+    set_stage_cmd(app, "print('dG_H = -0.46')\n")
+    job = app.queue.submit("proj", "run", ["x"], {})
+    events = collect(app.bus, lambda es: any(
+        e.kind == "job.finished" and e.payload.get("id") == job.id for e in es),
+        timeout=25)
+    assert not [e for e in events if e.kind == "job.anomaly"]
+
+
+def test_watchdog_fires_on_a_crash(app):
+    set_stage_cmd(app, "import sys\nprint('boom')\nsys.exit(4)\n")
+    job = app.queue.submit("proj", "run", ["x"], {})
+    events = collect(app.bus, lambda es: any(
+        e.kind == "job.anomaly" and e.payload.get("id") == job.id for e in es),
+        timeout=25)
+    anomaly = [e for e in events if e.kind == "job.anomaly"][0]
+    assert anomaly.payload["anomaly"] == "crash"

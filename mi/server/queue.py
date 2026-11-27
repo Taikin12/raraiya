@@ -180,6 +180,8 @@ class Queue:
                 job.exit_code = -1
             else:
                 job.exit_code = code
-                job.status = DONE if code == 0 else FAILED
+                # A cancel surfaces as 130 from the worker; call it cancelled.
+                job.status = CANCELLED if job.cancel_requested and code != 0 else (
+                    DONE if code == 0 else FAILED)
             job.finished_at = time.time()
             self._on_event("job.finished", job.as_dict())

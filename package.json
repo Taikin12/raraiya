@@ -1,6 +1,6 @@
 {
   "name": "mi-cairn",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Cairn: a harness for computational research with declared stages, provenance, and a record contract that agents cannot fake.",
   "license": "MIT",
   "type": "module",
