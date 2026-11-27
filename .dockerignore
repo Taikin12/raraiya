@@ -1,0 +1,9 @@
+.git
+.venv
+node_modules
+__pycache__
+*.egg-info
+.pytest-ext
+.pytest_cache
+examples/*/execs
+examples/*/.mi

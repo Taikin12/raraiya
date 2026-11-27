@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.5.0] - 2026-11-27
+
+### Runs on someone else's machine
+
+- `Dockerfile` + `docker-compose.yml`: `docker compose up` serves the bundled
+  example; `docker-compose.rw.yml` mounts your own folder read/write. No Python
+  or Node to install.
+- The index falls back to an in-memory database when the project is mounted
+  read-only, which is the normal container case. A read-only mount had made the
+  viewer fail with "unable to open database file".
+- CI on Python 3.11/3.12/3.13, the extension typecheck + smoke test, and a
+  container job that runs the image and asserts the API answers.
+
+### Attribution
+
+- `mi/identity.py`: resolve who is acting from an explicit flag, a reverse-proxy
+  header (Cloudflare Access, Authentik, X-Auth-Request-*), `MI_ACTOR`, or the OS
+  user. Unknown is a reported answer, not a guess.
+- The actor is carried into `exec.json`, records, note authorship, and
+  `approved_by` on proposals.
+
+### Notes and settings
+
+- Notes under `<project>/notes/` with `{{metric}}` / `{{median:metric}}`
+  references filled from records; unresolved references stay visible.
+- `mi/config.py` edits `mi.toml` by replacing only the touched table, so
+  comments survive. Guard rails: a stage in use cannot be removed, a target in
+  use cannot be removed, a stage must keep a command and a defined target, and
+  every write is versioned by sha256.
+- Workspaces can be opened at runtime; a folder with no manifest opens as plain
+  files.
+
+### Fixed
+
+- `mi/cli.py` defined four commands twice each (the later copy won, so the older
+  implementation was running). A test now rejects duplicate top-level functions.
+- `GET /api/settings` handler had also been inserted into `do_POST`, and
+  `Bus.publish("config.saved", kind=…)` collided with its own parameter.
+
 ## [0.4.0] - 2026-11-27
 
 ### Rename: Cairn

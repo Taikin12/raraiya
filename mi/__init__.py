@@ -14,6 +14,6 @@ knowledge lives in ``plugins/<project>.py`` (how to split native output into
 records and what counts as plausible) and in the project's ``mi.toml``.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 SCHEMA_RESULT = "mi.result/1"
 SCHEMA_MANIFEST = "mi.manifest/1"

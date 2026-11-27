@@ -1,0 +1,65 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: pip install -e . pytest
+      - name: Test
+        run: pytest tests -q
+
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install host typings
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Install Python
+        run: pip install -e . pytest
+      - name: Extension smoke test
+        run: pytest tests/test_extension.py -q
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t cairn:ci .
+      - name: Run against the bundled example
+        run: |
+          docker run -d --rm --name cairn -p 8099:8099 \
+            -v "$PWD/examples/workspace:/work:ro" cairn:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8099/api/status > /tmp/status.json; then break; fi
+            sleep 1
+          done
+          cat /tmp/status.json
+          python3 - <<'PY'
+          import json
+          data = json.load(open("/tmp/status.json"))
+          assert data["workspace"] == "materials", data
+          assert data["writable"] is False, data
+          assert data["records"] >= 1, data
+          print("ok")
+          PY
+          docker logs cairn
+          docker rm -f cairn

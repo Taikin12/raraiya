@@ -161,7 +161,19 @@ class App:
                 return name or ""
 
     def conn(self, project: manifest_mod.Project):
-        return registry.connect(project.root / ".mi" / "index.sqlite")
+        db = registry.connect(project.root / ".mi" / "index.sqlite")
+        # A read-only mount leaves us with an in-memory index; fill it from the
+        # records on disk so queries have something to answer with.
+        try:
+            empty = db.execute("SELECT COUNT(*) c FROM records").fetchone()["c"] == 0
+        except Exception:
+            empty = True
+        if empty:
+            try:
+                registry.collect(project.root, project.result_dir, db)
+            except Exception:
+                pass
+        return db
 
     # -------------------------------------------------- files
 

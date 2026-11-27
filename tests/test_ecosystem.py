@@ -273,3 +273,41 @@ def test_member_lookup_prefers_directory_then_project_name(tmp_path):
     ws = workspace.load(tmp_path)
     assert ws.get("dir-a").name == "alpha"
     assert ws.get("alpha").path.name == "dir-a"
+
+
+# ---------------------------------------------------------------- portability
+
+def test_registry_falls_back_when_the_project_is_read_only(tmp_path):
+    """A read-only mount must not stop the viewer from reading records."""
+    import os
+    from mi import registry
+
+    root = tmp_path / "ro"
+    root.mkdir()
+    locked = root / ".mi"
+    locked.mkdir()
+    locked.chmod(0o500)          # not writable -> WAL cannot be created
+    try:
+        db = registry.connect(locked / "index.sqlite")
+        db.execute("SELECT 1")
+    finally:
+        locked.chmod(0o755)
+
+
+def test_container_files_exist_and_reference_the_example():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert (root / "Dockerfile").is_file()
+    compose = (root / "docker-compose.yml").read_text()
+    assert "examples/workspace" in compose
+    assert (root / "docker-compose.rw.yml").read_text().count("--allow-write") == 1
+
+
+def test_cli_has_no_duplicate_command_functions():
+    """Regression: cli.py once defined four commands twice, so the stale copy won."""
+    import ast
+    from pathlib import Path
+    source = (Path(__file__).resolve().parent.parent / "mi" / "cli.py").read_text()
+    names = [n.name for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    duplicates = {n for n in names if names.count(n) > 1}
+    assert not duplicates, duplicates

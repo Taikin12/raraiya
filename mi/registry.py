@@ -61,10 +61,21 @@ CREATE INDEX IF NOT EXISTS idx_exec_project ON executions(project);
 
 
 def connect(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path)
+    """Open (or create) the index.
+
+    The index is a cache, so it must never be the reason a read fails. If the
+    project is mounted read-only — a container or a shared volume, which is the
+    normal deployment — fall back to an in-memory database and read the records
+    from disk directly. The query API is identical; only rebuild-on-write is lost,
+    and that is exactly what a read-only mount gives up anyway.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA journal_mode=WAL")
+    except (sqlite3.OperationalError, OSError):
+        db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
     return db

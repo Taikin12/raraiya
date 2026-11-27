@@ -1,0 +1,19 @@
+# Two ways to run, both single-command:
+#
+#   docker compose up                       # the bundled example, read-only
+#   CAIRN_ROOT=~/MI docker compose up       # your own folder, read/write
+#
+services:
+  cairn:
+    build: .
+    image: cairn:local
+    ports:
+      - "${CAIRN_PORT:-8099}:8099"
+    volumes:
+      - "${CAIRN_ROOT:-./examples/workspace}:/work:ro"
+    environment:
+      MI_ACTOR: "${CAIRN_ACTOR:-}"
+    command:
+      - "--host=0.0.0.0"
+      - "--port=8099"
+    restart: unless-stopped

@@ -37,16 +37,38 @@ Three failure modes this is designed against:
 
 ## Install
 
+Pick whichever fits your machine. All three give the same server and the same
+`mi` command.
+
+**Container (nothing else to install)**
+
 ```bash
-pip install mi-cairn      # distribution name; the command is `mi`
-mi --version              # Cairn 0.4.0 (mi)
+docker compose up                    # the bundled example, read-only
+CAIRN_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read/write
 ```
 
-For the Pi agent integration, install the repository as a Pi package:
+**pip**
 
 ```bash
-pi install ./            # local
-# or, once published:
+pip install mi-cairn     # distribution name; the command is `mi`
+mi --version             # Cairn 0.4.0 (mi)
+```
+
+**From a checkout**
+
+```bash
+git clone https://github.com/Taikin12/cairn && cd cairn
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/mi serve -w examples/workspace
+```
+
+Python 3.11+ and nothing else: the package has no runtime dependencies and ships
+the web UI, so there is no build step and no Node requirement.
+
+### Pi agent integration
+
+```bash
+pi install .             # local checkout
 pi install git:github.com/Taikin12/cairn
 ```
 
