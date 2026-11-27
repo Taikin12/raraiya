@@ -450,3 +450,28 @@ def test_cli_run_reports_failure_without_raising(tmp_path, capsys):
         'cmd = "python3 scripts/run.py"', 'cmd = "python3 -c \'import sys; sys.exit(4)\'"'))
     rc = cli.main(["-C", str(root), "run", "run"])
     assert rc == 1
+
+
+def test_launch_failure_is_recorded_not_raised(tmp_path, monkeypatch):
+    """An unreachable node must leave a readable failure, not a traceback."""
+    import json
+    from mi import cli, nodes, scaffold
+
+    monkeypatch.setenv("MI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(nodes, "CONFIG_DIR", tmp_path / "cfg")
+    nodes.write({"local": nodes.Node(name="local"),
+                 "nowhere": nodes.Node(name="nowhere", kind="ssh", host="127.0.0.1", workdir="~/x")})
+
+    root = tmp_path / "p"
+    scaffold.create(root, "p")
+    manifest = root / "mi.toml"
+    manifest.write_text(manifest.read_text().replace("[stages.run]", '[stages.run]\nnode = "nowhere"'))
+
+    rc = cli.main(["-C", str(root), "run", "run"])
+    assert rc == 1
+
+    exec_file = sorted((root / "execs").glob("*/exec.json"))[0]
+    data = json.loads(exec_file.read_text())
+    assert data["status"] == "failed"
+    assert data["reason"].startswith("launch_failed:")
+    assert data["node"] == "nowhere"

@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.7.1] - Wave 1.2: remote nodes
+
+### Compute nodes
+
+``mi/nodes.py`` reads ``~/.mi-harness/compute_nodes.json`` (override with
+``MI_CONFIG_DIR``): named nodes with a kind (local/ssh), host, remote workdir,
+GPU indices, and rsync excludes. A missing file means "local only", which is a
+working configuration — the harness does not require a registry.
+
+``mi nodes`` lists them, ``--add``/``--remove`` edit them, and a stage selects one
+with ``node = "gpu1"`` in ``mi.toml``. A node wins over the target's kind, because
+the registry is where real addresses live.
+
+### GPU allocation
+
+``GpuAllocator`` hands out ``CUDA_VISIBLE_DEVICES`` values through exclusive-create
+lock files, so two terminals (or two servers) cannot both take GPU 0. Locks record
+the owning pid and a stale lock is reclaimed — otherwise a crash would leak a slot
+forever. The slot is released in ``wait`` and also if the launch fails.
+
+### SshExecution
+
+rsync the project (excluding ``execs``, or every run would copy the history of
+every previous run) → nohup the command in a POSIX sh wrapper that writes
+``exit_code.txt`` → poll that file and ``kill -0``. The log is read incrementally
+with ``tail -c +OFFSET``.
+
+Per the agreed specification, a vanished pid with no ``exit_code.txt`` reports
+``failed`` / ``process_vanished_without_exit_code``. A transient ssh failure is
+*not* treated as job failure: the last known state is kept rather than inventing
+one. ``cleanup()`` keeps the remote directory, because it holds the only evidence
+of what happened.
+
+### Fixed
+
+- A failed launch (unreachable node) used to escape as a traceback. ``start()``
+  now writes ``status: failed`` with ``launch_failed: ...`` and returns, so the
+  reason is readable in ``exec.json`` and the viewer.
+- ``ssh`` timeouts are reported as a run failure, not a ``TimeoutExpired`` stack.
+- The execution record is built *before* launching, so a launch failure has
+  somewhere to be recorded.
+
+226 tests. The SSH backend is tested against shims that record the command line,
+so the protocol (rsync flags, wrapper script, exit-code handling, kill semantics)
+is verified without a reachable machine.
+
 ## [0.7.0] - Phase 1 / Wave 1 (in progress)
 
 ### Execution is now an interface

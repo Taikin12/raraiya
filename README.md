@@ -233,6 +233,42 @@ mi jobs --server http://compute:8099
 No discovery: a CLI that silently talks to a different host is a debugging trap,
 so the target is explicit (`--server`, then `MI_SERVER`, then localhost).
 
+## Running on another machine
+
+Compute nodes live in `~/.mi-harness/compute_nodes.json`, because they belong to
+the person rather than the project (`MI_CONFIG_DIR` overrides the location):
+
+```console
+$ mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/cairn' --gpus 0,1
+$ mi nodes
+  gpu1       ssh    win11                ~/cairn gpus=[0, 1]
+* local      local  -
+```
+
+Then a stage says where it runs:
+
+```toml
+[stages.screen]
+cmd = "python3 scripts/screen.py"
+node = "gpu1"
+gpu = 1
+```
+
+The remote protocol is the one plain SSH gives you: `rsync` the project (excluding
+`execs`, so the history is not copied every time), start it detached with a small
+`sh` wrapper that writes `exit_code.txt`, then poll that file and `kill -0`. The
+log is read incrementally, so `mi jobs --watch` works the same local and remote.
+
+Two behaviours worth knowing:
+
+- a vanished process with no `exit_code.txt` is **failed**
+  (`process_vanished_without_exit_code`), never a silent success;
+- a transient ssh failure keeps the last known state instead of declaring the job
+  dead.
+
+GPU slots are claimed with lock files, so two terminals cannot both take GPU 0,
+and `CUDA_VISIBLE_DEVICES` is set for you.
+
 ## Workspaces: open a folder, switch, come back
 
 Like an editor. The sidebar header opens a folder picker: navigate to any

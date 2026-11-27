@@ -25,6 +25,7 @@ from pathlib import Path
 from . import __version__
 from . import client as client_mod
 from . import manifest as manifest_mod
+from . import nodes as nodes_mod
 from . import notes as notes_mod
 from . import optimize, policy, proposal as proposal_mod, registry, report, runner, scaffold, workspace as workspace_mod
 from .plugin import ExecContext, load as load_plugin
@@ -354,6 +355,62 @@ def _print_settings(view: dict) -> None:
               f"{' '.join(flags)}")
         if st.get("deps"):
             print(f"  {'':<12} deps: {', '.join(st['deps'])}")
+
+
+def cmd_nodes(args) -> int:
+    """Show, add, or remove compute nodes."""
+    if args.add:
+        registry = _quiet_load_nodes()
+        spec = {"kind": args.kind}
+        if args.host:
+            spec["host"] = args.host
+        if args.workdir:
+            spec["workdir"] = args.workdir
+        if args.gpus:
+            spec["gpus"] = [int(g) for g in args.gpus.replace(",", " ").split()]
+        registry[args.add] = nodes_mod._parse(args.add, spec)
+        path = nodes_mod.write(registry, default=args.default or nodes_mod.default_node())
+        print(f"wrote {path}")
+        return 0
+    if args.remove:
+        registry = _quiet_load_nodes()
+        if args.remove not in registry:
+            print(f"no such node: {args.remove}", file=sys.stderr)
+            return 1
+        if args.remove == "local":
+            print("the local node is built in and cannot be removed", file=sys.stderr)
+            return 1
+        del registry[args.remove]
+        nodes_mod.write(registry, default=nodes_mod.default_node())
+        print(f"removed {args.remove}")
+        return 0
+
+    registry = _quiet_load_nodes()
+    default = nodes_mod.default_node()
+    payload = {
+        "path": str(nodes_mod.nodes_path()),
+        "default": default,
+        "nodes": [{**n.as_dict(), "default": n.name == default, "held_gpus": nodes_mod.GpuAllocator().held(n)}
+                  for n in registry.values()],
+    }
+    def pretty(p):
+        print(f"registry: {p['path']}")
+        for n in sorted(p["nodes"], key=lambda n: n["name"]):
+            mark = "*" if n["default"] else " "
+            gpus = f" gpus={n['gpus']}" if n["gpus"] else ""
+            held = f" in-use={n['held_gpus']}" if n["held_gpus"] else ""
+            print(f"{mark} {n['name']:<10} {n['kind']:<6} {n['host'] or '-':<20}"
+                  f" {n['workdir'] or ''}{gpus}{held}")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def _quiet_load_nodes():
+    try:
+        return nodes_mod.load()
+    except nodes_mod.NodeError as exc:
+        print(f"{exc}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def cmd_serve(args) -> int:
@@ -970,6 +1027,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action", nargs="?", default="show", choices=["show"])
     s.add_argument("--server", default="")
     s.set_defaults(func=cmd_settings)
+
+    s = sub.add_parser("nodes", help="show / add / remove compute nodes")
+    s.add_argument("--add", metavar="NAME")
+    s.add_argument("--remove", metavar="NAME")
+    s.add_argument("--kind", default="ssh", choices=["local", "ssh"])
+    s.add_argument("--host")
+    s.add_argument("--workdir")
+    s.add_argument("--gpus", help="comma or space separated, e.g. 0,1")
+    s.add_argument("--default", metavar="NAME")
+    s.set_defaults(func=cmd_nodes)
 
     s = sub.add_parser("serve", help="run the resident server (API + viewer)")
     s.add_argument("--host", default="127.0.0.1")

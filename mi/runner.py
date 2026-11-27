@@ -138,20 +138,36 @@ def fingerprint(project: Project, stage: Stage, params: dict, inputs: list[Path]
 
 
 def make_execution(kind: str, argv: list[str], cwd: Path, log_path: Path, *,
-                   env: dict[str, str] | None = None) -> Execution:
+                   env: dict[str, str] | None = None, node_name: str = "",
+                   exec_id: str = "") -> Execution:
     """Choose an execution backend.
 
-    Wave 1 only ships ``local``. Remote backends (ssh) are added behind the same
-    interface, which is why this takes a *kind* rather than constructing
-    LocalExecution directly.
+    ``kind`` comes from the manifest target; ``node_name`` names an entry in
+    ``~/.mi-harness/compute_nodes.json``. A node wins over the kind, because the
+    node registry is where real addresses live.
     """
+    if node_name:
+        from . import nodes as nodes_mod
+        node = nodes_mod.get(node_name)
+        if node.is_remote:
+            from .remote import SshExecution
+            return SshExecution(node, argv, cwd, exec_id, env=env)
+        return LocalExecution(argv, cwd, log_path, env=env)
     if kind in ("local", "", "docker", "docker-remote"):
         return LocalExecution(argv, cwd, log_path, env=env)
+    if kind == "ssh":
+        # An ssh target without a registered node is not runnable: there is no
+        # address to connect to. Fail loudly rather than silently running here.
+        raise ValueError(
+            f"target kind 'ssh' needs a registered node; add {kind!r} to "
+            f"~/.mi-harness/compute_nodes.json and set node = \"...\" in mi.toml"
+        )
     raise ValueError(f"no execution backend for kind {kind!r}")
 
 
 def start(project: Project, stage: Stage, params: dict, *,
-          inputs: list[Path] | None = None, actor: str = "") -> tuple[Execution, ExecutionRecord]:
+          inputs: list[Path] | None = None,
+          actor: str = "") -> tuple[Execution, ExecutionRecord] | ExecResult:
     """Begin an execution and return it *unfinished*.
 
     This is the new seam: `run` is `start` plus waiting. The server uses `start`
@@ -165,24 +181,30 @@ def start(project: Project, stage: Stage, params: dict, *,
     directory.mkdir(parents=True, exist_ok=True)
     log_path = directory / "stdout.log"
 
+    node_name = getattr(stage, "node", "") or getattr(target, "node", "")
     env = {**target.env, "MI_EXEC_ID": exec_id, "MI_PROJECT": project.name,
            "MI_PROJECT_ROOT": str(project.root)}
-    execution = make_execution(target.kind, argv, project.root, log_path, env=env)
-    execution.start()
 
+    gpu_index, allocator, node = _allocate_gpu(node_name, exec_id)
+    if gpu_index is not None:
+        # The one thing a project must not have to remember: tell CUDA which
+        # card it owns. Without this, two jobs on a 2-GPU box both use GPU 0.
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+
+    # Build the record first: if the launch fails, the failure must still land
+    # somewhere a human (and the viewer) can read it.
     record = ExecutionRecord(
         exec_id=exec_id,
         project=project.name,
         stage=stage.name,
         target=target.name,
         target_kind=target.kind,
-        node=getattr(execution, "node", "local"),
+        node=node_name or "local",
         fingerprint=fp,
         params=params,
         argv=argv,
         cwd=str(project.root),
         status=RUNNING,
-        pid=getattr(execution, "pid", 0),
         started_at=_now(),
         git=git_rev(project.root),
         actor=actor or _default_actor(),
@@ -190,6 +212,24 @@ def start(project: Project, stage: Stage, params: dict, *,
         python=sys.version.split()[0],
         host=os.uname().nodename,
     )
+
+    try:
+        execution = make_execution(target.kind, argv, project.root, log_path,
+                                   env=env, node_name=node_name, exec_id=exec_id)
+        execution.start()
+    except Exception as exc:  # noqa: BLE001 - a failed launch is a failed run
+        _release_gpu(allocator, node, gpu_index)
+        record.status = FAILED
+        record.reason = f"launch_failed: {exc}"
+        record.finished_at = _now()
+        record.write(directory)
+        return ExecResult(record.exec_id, record.stage, record.target, record.argv,
+                          -1, log_path, directory, skipped=False,
+                          status=FAILED, reason=record.reason)
+
+    execution._gpu = (allocator, node, gpu_index)  # released by wait()
+    record.node = getattr(execution, "node", "local")
+    record.pid = getattr(execution, "pid", 0)
     record.write(directory)
     return execution, record
 
@@ -208,6 +248,12 @@ def wait(execution: Execution, record: ExecutionRecord, directory: Path,
     record.reason = state.reason
     record.finished_at = _now()
     record.write(directory)
+
+    holder = getattr(execution, "_gpu", None)
+    if holder:
+        allocator, node, index = holder
+        _release_gpu(allocator, node, index)
+        execution._gpu = None
     return ExecResult(record.exec_id, record.stage, record.target, record.argv,
                       record.exit_code if record.exit_code is not None else -1,
                       directory / "stdout.log", directory,
@@ -234,8 +280,31 @@ def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
             return ExecResult(existing.name, stage.name, target.name, argv, 0,
                               existing / "stdout.log", existing, skipped=True)
 
-    execution, record = start(project, stage, params, inputs=inputs, actor=actor)
+    started = start(project, stage, params, inputs=inputs, actor=actor)
+    if isinstance(started, ExecResult):
+        return started
+    execution, record = started
     return wait(execution, record, exec_dir(project, record.exec_id))
+
+
+def _allocate_gpu(node_name: str, owner: str):
+    """Reserve a GPU slot on the named node, if it has any."""
+    if not node_name:
+        return None, None, None
+    from . import nodes as nodes_mod
+    try:
+        node = nodes_mod.get(node_name)
+    except nodes_mod.NodeError:
+        return None, None, None
+    if not node.gpus:
+        return None, None, None
+    allocator = nodes_mod.GpuAllocator()
+    return allocator.acquire(node, owner=owner), allocator, node
+
+
+def _release_gpu(allocator, node, index) -> None:
+    if allocator is not None and node is not None and index is not None:
+        allocator.release(node, index)
 
 
 def reattach(project: Project, record: ExecutionRecord) -> tuple[Execution, Path]:

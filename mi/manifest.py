@@ -40,6 +40,8 @@ class Stage:
     gpu: int = 0
     outputs: tuple[str, ...] = ()
     params: dict = field(default_factory=dict)
+    #: name in ~/.mi-harness/compute_nodes.json; overrides the target's kind
+    node: str = ""
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,7 @@ def load(path: Path | str | None = None) -> Project:
             gpu=int(spec.get("gpu", 0) or 0),
             outputs=_as_tuple(spec.get("outputs")),
             params=dict(spec.get("params") or {}),
+            node=str(spec.get("node", "")),
         )
 
     return Project(
