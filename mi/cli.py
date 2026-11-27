@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from . import manifest as manifest_mod
-from . import policy, registry, report, runner
+from . import optimize, policy, proposal as proposal_mod, registry, report, runner
 from .plugin import ExecContext, load as load_plugin
 from .record import RecordError, discover, write_record
 
@@ -282,6 +282,133 @@ def cmd_approve(args) -> int:
     return 0
 
 
+def cmd_propose(args) -> int:
+    project = _project(args)
+    plugin = load_plugin(project.plugin)
+    db = _db(project)
+    available = [
+        r["name"] for r in db.execute(
+            "SELECT DISTINCT name FROM metrics m JOIN records r ON r.id=m.record_id WHERE r.project=?",
+            (project.name,),
+        )
+    ]
+    metric = report.pick_metric(available, args.metric)
+    if not metric:
+        print("no metrics collected; run `mi collect` first", file=sys.stderr)
+        return 1
+    rows = [r for r in registry.series(db, metric, project.name) if r.get("value") is not None]
+    try:
+        found = optimize.propose(plugin, rows, metric, n=args.n, seed=args.seed)
+    except ValueError as exc:
+        print(f"cannot propose: {exc}", file=sys.stderr)
+        return 1
+
+    label = plugin.better_label(metric)
+    # The GP is fitted on the *objective* (|x| when the best value is zero), so a
+    # prediction is a distance from the optimum, not a signed metric value.
+    # Saying so avoids reporting "+0.325 eV" for something that means "|dG|≈0.33".
+    target = f"|{metric}|" if plugin.better.get(metric, "abs") == "abs" else metric
+    out = []
+    for cand in found:
+        params = {k: v for k, v in cand.params.items() if not k.startswith("_")}
+        description = plugin.describe(params) if hasattr(plugin, "describe") else str(params)
+        prop = proposal_mod.Proposal(
+            project=project.name,
+            id=proposal_mod.make_id(params, metric),
+            title=f"{metric}: {description}",
+            rationale=(
+                f"観測 {len(rows)} 点で GP (RBF, noise=1.5·sd) を学習。"
+                f"期待改善量 EI={cand.ei:.4f}、予測 {target} = {cand.predicted:.3f} ± {cand.sd:.3f}。"
+                "探索は測定済みの範囲内に限定（外挿しない）。"
+            ),
+            params=params,
+            predicted={metric: cand.predicted, "sd": cand.sd, "ei": cand.ei},
+            metric=metric,
+            kind="bo",
+            proposed_by="mi propose",
+            model="GP-RBF (stdlib)",
+        )
+        if not args.dry_run:
+            path = proposal_mod.write(project.root, prop)
+            out.append(str(path))
+        else:
+            out.append(None)
+    payload = {
+        "project": project.name,
+        "metric": metric,
+        "direction": label,
+        "observations": len(rows),
+        "proposals": [
+            {"title": prop["title"], "predicted": prop["predicted"]}
+            for prop in (
+                {
+                    "title": f"{metric}: "
+                    + (plugin.describe({k: v for k, v in c.params.items() if not k.startswith("_")}))
+                    if hasattr(plugin, "describe")
+                    else f"{metric}: {c.params}",
+                    "predicted": {metric: c.predicted, "sd": c.sd, "ei": c.ei},
+                }
+                for c in found
+            )
+        ],
+        "written": [p for p in out if p],
+    }
+    def pretty(d):
+        print(f"{d['metric']} ({d['direction']}), {d['observations']} observations")
+        for prop in d["proposals"]:
+            pred = prop["predicted"]
+            target = f"|{d['metric']}|" if d["direction"] == "絶対値が最小" else d["metric"]
+            print(f"  EI={pred['ei']:.4f}  pred {target}={pred[d['metric']]:.3f} ± {pred['sd']:.3f}  {prop['title']}")
+        if d["written"]:
+            print(f"wrote {len(d['written'])} proposals")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_proposals(args) -> int:
+    project = _project(args)
+    items = proposal_mod.discover(project.root)
+    if args.status:
+        items = [(path, p) for path, p in items if p.status == args.status]
+    payload = [
+        {
+            "id": p.id,
+            "title": p.title,
+            "status": p.status,
+            "metric": p.metric,
+            "predicted": p.predicted,
+            "params": p.params,
+            "proposed_by": p.proposed_by,
+            "rationale": p.rationale,
+        }
+        for _path, p in items
+    ]
+    def pretty(rows):
+        if not rows:
+            print("(no proposals)")
+            return
+        for r in rows:
+            print(f"{r['status']:<9} {r['id']}  {r['title']}")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_promote(args) -> int:
+    """Approve or reject a proposal."""
+    project = _project(args)
+    if args.status not in proposal_mod.STATUSES:
+        print(f"invalid status; expected one of {proposal_mod.STATUSES}", file=sys.stderr)
+        return 1
+    try:
+        prop = proposal_mod.set_status(project.root, args.id, args.status)
+    except proposal_mod.ProposalError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    emit({"id": prop.id, "status": prop.status}, args.json,
+         lambda p: print(f"{p['id']} → {p['status']}"))
+    return 0
+
+
 def cmd_report(args) -> int:
     project = _project(args)
     plugin = load_plugin(project.plugin)
@@ -368,6 +495,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("stage")
     s.add_argument("--set", action="append", metavar="k=v", default=[])
     s.set_defaults(func=cmd_approve)
+
+    s = sub.add_parser("propose", help="propose the next experiments (Bayesian optimisation)")
+    s.add_argument("--metric")
+    s.add_argument("--n", type=int, default=5)
+    s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_propose)
+
+    s = sub.add_parser("proposals", help="list proposals")
+    s.add_argument("--status")
+    s.set_defaults(func=cmd_proposals)
+
+    s = sub.add_parser("promote", help="set a proposal's status")
+    s.add_argument("id")
+    s.add_argument("status")
+    s.set_defaults(func=cmd_promote)
 
     s = sub.add_parser("report", help="generate a note (and optionally a deck)")
     s.add_argument("--metric")

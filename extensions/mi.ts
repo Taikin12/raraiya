@@ -15,6 +15,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { resolve } from "node:path";
 
 const MI = process.env.MI_BIN ?? "mi";
@@ -231,6 +232,82 @@ export default function (pi: ExtensionAPI) {
       const out = await mi(pi, args, ctx.cwd);
       if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
       return text(out.stdout.trim() || `approved ${params.stage}`, { approved: true });
+    },
+  });
+
+  // ---------------------------------------------------------------- propose
+
+  pi.registerTool({
+    name: "mi_propose",
+    label: "MI propose",
+    description:
+      "Suggest the next measurements with a Gaussian-process model. Writes proposals (not results); a human approves before anything runs.",
+    promptSnippet: "Propose next candidates with Bayesian optimisation.",
+    promptGuidelines: [
+      "Use mi_propose when asked what to try next; it reads recorded metrics and writes proposals.",
+      "mi_propose never runs a calculation. Show the predicted values and ask before mi_run.",
+    ],
+    parameters: Type.Object({
+      metric: Type.Optional(Type.String({ description: "Metric to improve, e.g. dG_H" })),
+      n: Type.Optional(Type.Number({ description: "Number of proposals (default 5)" })),
+      dry_run: Type.Optional(Type.Boolean({ description: "Show proposals without writing them" })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const args = ["propose"];
+      if (params.metric) args.push("--metric", params.metric);
+      if (params.n) args.push("--n", String(params.n));
+      if (params.dry_run) args.push("--dry-run");
+      const out = await mi(pi, args, ctx.cwd);
+      if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
+      const data = parse<Record<string, unknown>>(out, "mi propose");
+      const items = (data.proposals as Array<Record<string, unknown>>) ?? [];
+      const metric = String(data.metric);
+      const lines = items.map((p) => {
+        const pred = p.predicted as Record<string, number>;
+        return `${String(p.title).padEnd(28)}  EI=${pred.ei.toFixed(4)}  pred=${pred[metric].toFixed(3)} ± ${pred.sd.toFixed(3)}`;
+      });
+      return text(
+        [`${metric} (${data.direction}), ${data.observations} observations`, ...lines].join("\n"),
+        data,
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "mi_proposals",
+    label: "MI proposals",
+    description: "List proposals and their status (proposed / approved / running / done / rejected).",
+    promptSnippet: "List pending and decided proposals.",
+    parameters: Type.Object({
+      status: Type.Optional(Type.String({ description: "Filter by status" })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const args = ["proposals"];
+      if (params.status) args.push("--status", params.status);
+      const out = await mi(pi, args, ctx.cwd);
+      const rows = parse<Array<Record<string, unknown>>>(out, "mi proposals");
+      if (!rows.length) return text("No proposals.", { rows });
+      return text(
+        rows.map((r) => `${String(r.status).padEnd(9)} ${r.id}  ${r.title}`).join("\n"),
+        { rows },
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "mi_promote",
+    label: "MI promote",
+    description:
+      "Approve or reject a proposal. Approving a proposal does not run it; it records the decision.",
+    promptSnippet: "Approve or reject a proposal.",
+    parameters: Type.Object({
+      id: Type.String(),
+      status: StringEnum(["approved", "rejected", "running", "done"] as const),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const out = await mi(pi, ["promote", String(params.id), String(params.status)], ctx.cwd);
+      if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
+      return text(`${String(params.id)} → ${String(params.status)}`, { ok: true });
     },
   });
 

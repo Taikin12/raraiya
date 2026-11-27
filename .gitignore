@@ -8,6 +8,7 @@ __pycache__/
 # Harness state (derived; rebuild with `mi collect`)
 examples/*/.mi/
 examples/*/execs/
+examples/*/proposals/
 !examples/*/runs/
 
 # Node

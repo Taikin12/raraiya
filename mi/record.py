@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import SCHEMA_RESULT
 
+SCHEMA_PROPOSAL = "mi.proposal/1"
 SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 

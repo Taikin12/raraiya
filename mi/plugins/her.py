@@ -140,6 +140,64 @@ class HERPlugin(Plugin):
         surface = str(record.params.get("surface", "")).split("_")[0]
         return surface.lower() in self.references
 
+    # -- composition search ---------------------------------------------
+
+    #: elements the optimiser is allowed to vary. The base metal is the balance.
+    dopants = ("Co", "Mo", "Fe", "Cu")
+
+    def features(self, params: dict) -> list[float] | None:
+        frac = params.get("at_frac") or {}
+        if not frac or sum(frac.values()) <= 0:
+            return None
+        return [frac.get(el, 0.0) for el in self.dopants]
+
+    def candidates(self, rows: list[dict], n: int, rng) -> list[dict]:
+        """Only move dopant fractions inside the binary families already measured.
+
+        Two reasons this is not laziness:
+
+        * A GP has no information far from its observations. Scanning the whole
+          simplex would propose 98% Fe, where EI rewards ignorance (a large sd)
+          rather than a genuinely promising composition.
+        * Adding an element that was never measured is a different question
+          (and different chemistry), so it belongs to a deliberate batch, not
+          to an automatic proposal.
+        """
+        by_family: dict[tuple[str, str], list[float]] = {}
+        for row in rows:
+            frac = (row.get("params") or {}).get("at_frac") or {}
+            pair = self._family(frac)
+            if pair is None:
+                continue
+            by_family.setdefault(pair, []).append(frac[pair[1]])
+
+        out: list[dict] = []
+        for (major, minor), fracs in sorted(by_family.items()):
+            lo = max(0.01, min(fracs) - 0.10)
+            hi = min(0.90, max(fracs) + 0.10)
+            for _ in range(max(n * 12, 60)):
+                f = rng.uniform(lo, hi)
+                out.append(
+                    {
+                        "surface": f"{major}{minor}{round(f * 100)}_111",
+                        "facet": 111,
+                        "at_frac": {major: 1.0 - f, minor: f},
+                    }
+                )
+        return out
+
+    @staticmethod
+    def _family(frac: dict[str, float]) -> tuple[str, str] | None:
+        els = [k for k, v in frac.items() if v > 0.01]
+        if len(els) != 2:
+            return None
+        major, minor = sorted(els, key=lambda k: -frac[k])
+        return major, minor
+
+    def describe(self, params: dict) -> str:
+        frac = params.get("at_frac") or {}
+        return " ".join(f"{k}{round(v * 100)}" for k, v in sorted(frac.items(), key=lambda kv: -kv[1]))
+
     def cross_check(self, rows_by_metric: dict[str, list[dict]]) -> list[str]:
         notes: list[str] = []
 

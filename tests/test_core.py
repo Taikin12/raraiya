@@ -15,6 +15,17 @@ def project():
     return manifest.load(EXAMPLE)
 
 
+@pytest.fixture()
+def writable_project(tmp_path):
+    """A copy of the example, for tests that write records or proposals."""
+    import shutil
+    dest = tmp_path / "her"
+    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns(
+        ".mi", "execs", "runs", "approvals", ".pytest_cache",
+    ))
+    return manifest.load(dest)
+
+
 # ---------------------------------------------------------------- manifest
 
 def test_manifest_loads(project):
@@ -266,9 +277,10 @@ def test_report_does_not_invent_values(project, tmp_path):
 
 # ---------------------------------------------------------------- cli
 
-def test_cli_json_end_to_end(project, tmp_path, capsys):
+def test_cli_json_end_to_end(writable_project, capsys):
     from mi import cli
     import json as _json
+    project = writable_project
 
     rc = cli.main(["-C", str(project.root), "--json", "ingest", "screen"])
     assert rc == 0
@@ -339,3 +351,67 @@ def test_json_flag_works_in_any_position(project, capsys):
     rc = cli.main(["-C", str(project.root), "--json", "status"])
     assert rc == 0
     assert _json.loads(capsys.readouterr().out)["project"] == "her"
+
+
+# ---------------------------------------------------------------- proposals
+
+def test_proposal_roundtrip(tmp_path):
+    from mi import proposal as P
+    prop = P.Proposal(project="p", id="abc", title="t", rationale="r",
+                      params={"x": 1.0}, predicted={"y": 1.0}, metric="y")
+    path = P.write(tmp_path, prop)
+    assert path.name == "abc.json"
+    back = P.load(tmp_path, "abc")
+    assert back.title == "t" and back.status == "proposed"
+
+
+def test_proposal_id_is_stable():
+    from mi import proposal as P
+    assert P.make_id({"x": 1}, "m") == P.make_id({"x": 1}, "m")
+    assert P.make_id({"x": 1}, "m") != P.make_id({"x": 2}, "m")
+
+
+def test_proposal_rejects_bad_schema():
+    from mi import proposal as P
+    with pytest.raises(P.ProposalError):
+        P.validate({"schema": "nope"})
+    with pytest.raises(P.ProposalError):
+        P.validate({"schema": P.SCHEMA, "project": "p", "id": "i", "title": "t", "status": "bogus"})
+
+
+def test_proposal_is_not_a_record(tmp_path):
+    """A proposal must never validate as a result."""
+    from mi import proposal as P
+    prop = P.Proposal(project="p", id="a", title="t", rationale="")
+    path = P.write(tmp_path, prop)
+    with pytest.raises(RecordError):
+        validate(__import__("json").loads(path.read_text()))
+
+
+def test_cli_propose_and_promote(writable_project, capsys):
+    from mi import cli
+    import json as _json
+    root = str(writable_project.root)
+    cli.main(["-C", root, "ingest", "screen"])
+    capsys.readouterr()
+    cli.main(["-C", root, "collect"])
+    capsys.readouterr()
+    rc = cli.main(["-C", root, "--json", "propose", "--metric", "dG_H", "--n", "3"])
+    assert rc == 0
+    data = _json.loads(capsys.readouterr().out)
+    assert len(data["proposals"]) == 3
+    assert data["written"], "proposals should be written"
+    assert (writable_project.root / "proposals").is_dir()
+
+    rc = cli.main(["-C", root, "--json", "proposals"])
+    assert rc == 0
+    listed = _json.loads(capsys.readouterr().out)
+    assert len(listed) >= 3
+
+    pid = listed[0]["id"]
+    rc = cli.main(["-C", root, "promote", pid, "approved"])
+    assert rc == 0
+    capsys.readouterr()
+    rc = cli.main(["-C", root, "--json", "proposals", "--status", "approved"])
+    approved = _json.loads(capsys.readouterr().out)
+    assert any(p["id"] == pid for p in approved)

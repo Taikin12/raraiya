@@ -77,6 +77,65 @@ class Plugin:
             self.better.get(metric, "abs"), "絶対値が最小"
         )
 
+    # -- encoding for the optimiser -------------------------------------
+
+    def features(self, params: dict) -> list[float] | None:
+        """Encode parameters as a numeric vector for the GP.
+
+        The default understands a single knob: a ``x`` field that is a number or
+        a list of numbers. A real search space (a composition simplex, a grid,
+        categorical sites) should override this together with ``candidates``.
+        """
+        x = params.get("x")
+        if isinstance(x, bool) or x is None:
+            return None
+        if isinstance(x, (int, float)):
+            return [float(x)]
+        if isinstance(x, (list, tuple)) and x and all(isinstance(v, (int, float)) for v in x):
+            return [float(v) for v in x]
+        return None
+
+    def candidates(self, rows: list[dict], n: int, rng) -> list[dict]:
+        """Propose parameter dicts to score.
+
+        The default perturbs observed points. It is deliberately local: a GP has
+        no information far from its data, so sampling a wide box would let
+        expected improvement reward ignorance (large sd) instead of promise.
+        """
+        bases = []
+        for row in rows:
+            vec = self.features(row.get("params") or {})
+            if vec is not None:
+                bases.append(vec)
+        if not bases:
+            return []
+
+        # Scale the jitter to the observed spread so it means the same thing in
+        # every dimension.
+        dims = len(bases[0])
+        spread = []
+        for d in range(dims):
+            values = [b[d] for b in bases]
+            spread.append(max(values) - min(values) or 1.0)
+
+        # Hard bounds from the data. Without them the sampler drifts outward,
+        # the GP's variance grows, and expected improvement rewards that
+        # ignorance over any genuinely promising point. "Do not extrapolate" has
+        # to be enforced, not merely intended.
+        lo = [min(b[d] for b in bases) for d in range(dims)]
+        hi = [max(b[d] for b in bases) for d in range(dims)]
+
+        out: list[dict] = []
+        for _ in range(max(n * 40, 400)):
+            base = rng.choice(bases)
+            vec = [min(max(v + rng.gauss(0, 0.12 * s), l), h)
+                   for v, s, l, h in zip(base, spread, lo, hi)]
+            params = {"x": vec[0]} if dims == 1 else {"x": vec}
+            if any(all(abs(a - b) < 0.02 * s for a, b, s in zip(vec, b, spread)) for b in bases):
+                continue
+            out.append(params)
+        return out
+
     def cross_check(self, rows_by_metric: dict[str, list[dict]]) -> list[str]:
         """Observations that need more than one metric to see.
 

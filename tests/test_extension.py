@@ -78,7 +78,8 @@ def test_extension_registers_tools_and_gate(built):
     )
     data = json.loads(run_node(built, script))
     assert data["tools"] == [
-        "mi_status", "mi_records", "mi_record", "mi_plan", "mi_run", "mi_approve", "mi_report",
+        "mi_status", "mi_records", "mi_record", "mi_plan", "mi_run",
+        "mi_approve", "mi_propose", "mi_proposals", "mi_promote", "mi_report",
     ]
     assert data["wellFormed"] is True
     assert data["blocked"] is True, "the gate must block direct compute"

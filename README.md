@@ -127,6 +127,47 @@ and declares which direction is "better" per metric. See
 This split is what makes the same code usable across projects: the core never
 needs editing, only the manifest and (sometimes) the plugin.
 
+## Proposals: what to try next
+
+`mi propose` fits a Gaussian process to the recorded metrics and ranks unseen
+parameters by expected improvement:
+
+```console
+$ mi propose --metric dG_H --n 3
+dG_H (絶対値が最小), 27 observations
+  EI=0.0072  pred |dG_H|=0.325 ± 0.177  dG_H: Ni65 Co35
+  EI=0.0014  pred |dG_H|=0.248 ± 0.091  dG_H: Ni85 Co15
+  EI=0.0007  pred |dG_H|=0.313 ± 0.109  dG_H: Ni69 Co31
+wrote 3 proposals
+```
+
+A proposal is **not** a result. It is written to `proposals/<id>.json`
+(schema `mi.proposal/1`) with its predicted value and the reason, and stays
+`proposed` until a human promotes it:
+
+```bash
+mi proposals                      # list, with status
+mi proposals --status approved
+mi promote <id> approved          # or rejected / running / done
+```
+
+Three deliberate limits:
+
+- **No extrapolation.** The search stays inside the region the data covers. A GP
+  has no information outside it, and expected improvement *rewards* that
+  ignorance (large variance) — so proposing 98% Fe would look clever and be
+  useless. The default sampler is bounded by the observed box; the HER plugin
+  only moves dopant fractions within measured families.
+- **Predictions are objectives.** When the best value is zero (a Sabatier
+  descriptor), the model is fitted on `|x|`, so a prediction is a distance from
+  the optimum and is reported as `pred |dG_H|=0.25`, not `dG_H=+0.25`.
+- **Proposals cannot become records.** Different schema, different directory,
+  different code path. An agent can write proposals freely and results not at
+  all.
+
+The search space itself lives in the plugin (`features` / `candidates`), not the
+harness: the optimiser is generic, the encoding is chemistry.
+
 ## Policy
 
 ```toml
@@ -158,7 +199,8 @@ that are thin wrappers over the CLI:
 | --- | --- |
 | `mi_status`, `mi_records`, `mi_record` | none |
 | `mi_plan` | none (dry run) |
-| `mi_propose`-style reporting via `mi_report` | writes a Markdown file |
+| `mi_report` | writes a Markdown file |
+| `mi_propose`, `mi_proposals`, `mi_promote` | proposals only (never results) |
 | `mi_run` | executes, with a confirmation dialog |
 | `mi_approve` | grants one bounded approval |
 
@@ -182,6 +224,9 @@ as prose, versioned with the code.
 | `mi ingest <stage>` | import existing native output |
 | `mi verify` | check records against the plugin |
 | `mi collect` | rebuild the index |
+| `mi propose [--metric M]` | Bayesian-optimisation proposals |
+| `mi proposals [--status S]` | list proposals |
+| `mi promote <id> <status>` | approve / reject a proposal |
 | `mi records [--metric M]` | list records or a metric series |
 | `mi record <id>` | one record with provenance |
 | `mi report [--metric M]` | generate a note / deck |
@@ -196,7 +241,9 @@ mi/                  Python package (stdlib only, no numpy)
   manifest.py        mi.toml → Project/Stage/Target
   runner.py          argv building, provenance, idempotency
   policy.py          cost estimation and approvals
+  optimize.py        Gaussian process + expected improvement
   record.py          mi.result/1 validation
+  proposal.py        mi.proposal/1 (proposals are not results)
   registry.py        SQLite index (disposable)
   report.py          notes and decks
   plugin.py          the plugin interface
@@ -211,7 +258,7 @@ tests/               pytest, including a TypeScript smoke test
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 34 tests
+python3 -m pytest tests -q      # 57 tests
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```

@@ -74,6 +74,24 @@ Check, in this order:
 If a record is genuinely wrong, the fix is in the stage (geometry, convergence,
 parser), then `mi_run` again. Deleting the record hides the problem.
 
+## Proposing the next experiment
+
+`mi_propose` fits a GP to the recorded metrics and suggests candidates. Read the
+result carefully:
+
+- It reports **`pred |dG_H|`**, not `dG_H`. The model is fitted on distance from
+  the optimum, so the sign is not predicted and must not be reported as if it
+  were.
+- The uncertainty (`±`) matters as much as the mean. Proposals with a large `±`
+  are close to "unknown", not "promising".
+- The search only moves inside the chemistry that was measured. A proposal for a
+  new element or a new facet is not something the optimiser does; that is a
+  deliberate batch, so raise it as a question instead of presenting it as the
+  model's idea.
+- A proposal is a suggestion. Say so, show the predicted value, and let the user
+  decide. Do not chain `mi_propose` into `mi_run` without asking: approving a
+  proposal and running a stage are separate decisions with separate costs.
+
 ## Writing up
 
 Use `mi_report` for the table and the numbers. Your job is the interpretation:
