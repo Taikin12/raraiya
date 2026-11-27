@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.0] - 2026-11-27
+
+### The CLI is now the whole interface
+
+The web UI had capabilities the CLI lacked (files, jobs, chat, settings), which
+made the CLI half an interface and the UI a second implementation. Now `mi`
+covers everything and the UI is a view over the same API.
+
+- `mi/client.py`: a stdlib HTTP client for a running server. Target is explicit:
+  `--server`, then `MI_SERVER`, then localhost:8099. No discovery.
+- `mi jobs` (list / `--submit` / `--watch` / `--cancel`), `mi files`
+  (`ls` / `cat` / `write` with an optimistic sha check), `mi chat` (streams the
+  agent's answer; asks on the terminal for approvals), `mi settings`.
+- These work against a remote server; the local commands keep working with no
+  server at all.
+
+### Fixed
+
+- A refusal was being returned as HTTP 200 with `{"error": ...}`, so a client
+  could not tell a rejection from a success. It is now 403 via a typed
+  `ReadOnly` exception.
+- `Client.get(path, ...)` collided with a query parameter named `path`; renamed
+  to `endpoint`.
+
+180 tests, including the client exercised against a real in-process server.
+
 ## [0.5.0] - 2026-11-27
 
 ### Runs on someone else's machine

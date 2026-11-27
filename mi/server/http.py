@@ -41,6 +41,10 @@ from .worker import Runner
 from .workspaces import Root, WorkspaceError, Workspaces, load_root
 
 
+class ReadOnly(RuntimeError):
+    """Raised when a write is attempted on a server started without --allow-write."""
+
+
 class App:
     """Long-lived state: the opened workspaces, the bus, the queue, the worker."""
 
@@ -140,7 +144,7 @@ class App:
 
     def open_workspace(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         path = (payload.get("path") or "").strip()
         if not path:
             return {"error": "path is required"}
@@ -212,7 +216,7 @@ class App:
 
     def create_note(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         title = (payload.get("title") or "").strip()
         if not title:
@@ -225,7 +229,7 @@ class App:
 
     def save_note(self, note_id: str, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         note = notes_mod.load(project.root, note_id)
         if note is None:
@@ -244,7 +248,7 @@ class App:
 
     def save_settings(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         sha = payload.get("sha256")
         kind = payload.get("kind")
@@ -271,7 +275,7 @@ class App:
 
     def add_member(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         root = self.active_root
         if root.workspace is None:
             return {"error": "this root is a single project, not a workspace"}
@@ -285,7 +289,7 @@ class App:
 
     def remove_member(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         root = self.active_root
         if root.workspace is None:
             return {"error": "not a workspace"}
@@ -345,7 +349,7 @@ class App:
 
     def chat_answer(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         if self.agent is None:
             return {"error": "no agent attached"}
         ok = self.agent.answer(
@@ -362,7 +366,7 @@ class App:
 
     def save_file(self, payload: dict) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         result = files_mod.write_file(
             project.root,
@@ -446,7 +450,7 @@ class App:
 
     def submit(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""), payload.get("workspace", ""))
         stage_name = payload.get("stage") or ""
         if not stage_name:
@@ -461,12 +465,12 @@ class App:
 
     def cancel(self, job_id: str) -> dict:
         if not self.allow_write:
-            return {"error": "read-only server"}
+            raise ReadOnly("read-only server")
         return {"cancelled": self.queue.cancel(job_id)}
 
     def proposals_promote(self, payload: dict, actor: str = "") -> dict:
         if not self.allow_write:
-            return {"error": "read-only server (start with --allow-write)"}
+            raise ReadOnly("read-only server (start with --allow-write)")
         project = self.project(payload.get("project", ""))
         proposal = proposal_mod.set_status(
             project.root, payload["id"], payload["status"],
@@ -605,6 +609,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 400)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except ReadOnly as exc:
+                return self._json({"error": str(exc)}, 403)
             except WorkspaceError as exc:
                 return self._json({"error": str(exc)}, 404)
             except WorkspaceError as exc:
@@ -659,6 +665,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 422)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except ReadOnly as exc:
+                return self._json({"error": str(exc)}, 403)
             except WorkspaceError as exc:
                 return self._json({"error": str(exc)}, 404)
             return self._json({"error": "not found"}, 404)

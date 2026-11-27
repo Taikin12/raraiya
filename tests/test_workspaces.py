@@ -135,9 +135,11 @@ def test_server_refuses_activation_of_unknown_root(two_roots):
 
 def test_server_open_requires_write(two_roots, tmp_path):
     from mi.server.http import App
+    from mi.server.http import ReadOnly
     app = App(roots=[two_roots / "lab-a"], allow_write=False)
     try:
-        assert "read-only" in app.open_workspace({"path": str(tmp_path)})["error"]
+        with pytest.raises(ReadOnly, match="read-only"):
+            app.open_workspace({"path": str(tmp_path)})
     finally:
         app.queue.stop()
 

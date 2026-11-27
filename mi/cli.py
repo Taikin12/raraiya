@@ -1,7 +1,15 @@
-"""``mi`` — the command line.
+"""``mi`` — the command line, and the primary interface.
 
-Every subcommand speaks JSON with ``--json`` so that an agent (or a web UI) can
-consume the same output a human sees. Exit codes are meaningful:
+Everything the web UI does is available here. Commands split in two:
+
+* **local** — status, records, plan, run, approve, propose, report, note, new:
+  they read the project and write records directly.
+* **server-backed** — jobs, chat, files, settings: they talk to a running
+  ``mi serve`` (``--server``, ``$MI_SERVER``, or localhost:8099), because they
+  need a long-lived process.
+
+Every subcommand speaks JSON with ``--json`` so an agent or a UI can consume the
+same output a human sees. Exit codes:
 
   0 success · 1 user error · 2 refused by policy · 3 verification failure
 """
@@ -15,6 +23,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import client as client_mod
 from . import manifest as manifest_mod
 from . import notes as notes_mod
 from . import optimize, policy, proposal as proposal_mod, registry, report, runner, scaffold, workspace as workspace_mod
@@ -50,6 +59,10 @@ def _db(project):
 def _actor(args) -> str:
     from .identity import resolve
     return resolve(explicit=getattr(args, "actor", "") or "").name
+
+
+def _client(args):
+    return client_mod.Client(getattr(args, "server", "") or "")
 
 
 def emit(obj, as_json: bool, pretty_fn=None) -> None:
@@ -170,6 +183,177 @@ def cmd_plugins(args) -> int:
                 print(f"  better: {r['better']}")
     emit(payload, args.json, pretty)
     return 0
+
+
+def cmd_jobs(args) -> int:
+    """List, submit, cancel, or watch jobs on a running server."""
+    client = _client(args)
+    if args.cancel:
+        emit(client.cancel(args.cancel), args.json, lambda r: print(f"cancelled: {r}"))
+        return 0
+    if args.submit:
+        job = client.submit(
+            args.submit,
+            project=getattr(args, "member", "") or "",
+            params=dict(args.set or {}),
+        )
+        emit(job, args.json, lambda j: print(f"submitted {j.get('id')} ({j.get('stage')})"))
+        return 0
+    if args.watch:
+        return _watch_job(client, args)
+    jobs = client.jobs()
+    def pretty(rows):
+        if not rows:
+            print("(no jobs)")
+            return
+        for j in rows:
+            exit_code = j.get("exit_code")
+            print(f"{j['id']:<10} {j.get('status',''):<9} {j.get('stage',''):<12} "
+                  f"{('exit ' + str(exit_code)) if exit_code is not None else '':<8} "
+                  f"{j.get('actor') or ''}")
+    emit(jobs, args.json, pretty)
+    return 0
+
+
+def _watch_job(client, args) -> int:
+    """Follow a job to completion using the event stream."""
+    seen = 0
+    for event in client.events():
+        seen = max(seen, int(event.get("id", 0)))
+        payload = event.get("payload") or {}
+        if event.get("kind") == "job.log":
+            for line in payload.get("log") or []:
+                print(line)
+        if event.get("kind") == "job.finished" and (not args.watch or payload.get("id") == args.watch):
+            print(f"{payload.get('id')}: {payload.get('status')}")
+            return 0 if payload.get("exit_code") == 0 else 1
+    return 0
+
+
+def cmd_files(args) -> int:
+    """List, read, or write files through the server."""
+    client = _client(args)
+    project = getattr(args, "member", "") or ""
+    if args.action == "ls":
+        data = client.tree(args.path or "", project=project)
+        entries = data.get("entries") or []
+        def pretty(rows):
+            for e in rows:
+                size = f"{e['size']:>9}" if e["kind"] == "file" else "        -"
+                print(f"{'dir ' if e['kind'] == 'dir' else 'file'} {size}  {e['name']}")
+        emit(entries, args.json, pretty)
+        return 0
+    if args.action == "cat":
+        if not args.path:
+            print("cat needs a path", file=sys.stderr)
+            return 1
+        data = client.read(args.path, project=project)
+        emit(data, args.json, lambda d: print(d.get("text", ""), end=""))
+        return 0
+    if args.action == "write":
+        if not args.path:
+            print("write needs a path", file=sys.stderr)
+            return 1
+        text = sys.stdin.read() if args.stdin else (args.text or "")
+        sha = None
+        if args.expect_sha:
+            current = client.read(args.path, project=project)
+            sha = current.get("sha256")
+        result = client.write(args.path, text, sha256=sha, project=project)
+        emit(result, args.json, lambda r: print(f"wrote {r['path']} ({r['size']} bytes)"))
+        return 0
+    print("usage: mi files {ls,cat,write}", file=sys.stderr)
+    return 1
+
+
+def cmd_chat(args) -> int:
+    """Talk to the embedded agent through a running server."""
+    client = _client(args)
+    if args.status:
+        emit(client.chat_status(), args.json, lambda s: print(
+            f"{'connected' if s.get('connected') else 'not connected'}"
+            + (f" · {s.get('command')}" if s.get("command") else "")
+            + (f" · {s.get('error')}" if s.get("error") else "")))
+        return 0 if client.chat_status().get("connected") else 1
+    if args.abort:
+        emit(client.abort(), args.json, lambda r: print(r))
+        return 0
+    message = " ".join(args.message).strip()
+    if not message:
+        print("nothing to send", file=sys.stderr)
+        return 1
+
+    project = getattr(args, "member", "") or ""
+    started = client.chat(message, project=project)
+    if started.get("error"):
+        print(started["error"], file=sys.stderr)
+        return 1
+    if args.no_wait:
+        emit(started, args.json, lambda r: print(f"started {r.get('id')}"))
+        return 0
+
+    # Print the reply as it streams, so this behaves like a chat prompt rather
+    # than "send and then discover nothing happened".
+    for event in client.events():
+        kind = event.get("kind")
+        payload = event.get("payload") or {}
+        if kind == "chat.delta":
+            sys.stdout.write(payload.get("text", ""))
+            sys.stdout.flush()
+        elif kind == "chat.tool":
+            if payload.get("phase") == "start":
+                print(f"\n[{payload.get('name')}]", file=sys.stderr)
+        elif kind == "chat.approval":
+            print(f"\n[approval] {payload.get('title')}: {payload.get('message')}",
+                  file=sys.stderr)
+            prompt = "許可しますか? [y/N] "
+            answer = input(prompt).strip().lower() if sys.stdin.isatty() else "n"
+            client.answer(payload.get("id", ""), confirmed=answer in ("y", "yes"))
+        elif kind == "chat.error":
+            print(f"\n{payload.get('message')}", file=sys.stderr)
+            return 1
+        elif kind in ("chat.done", "chat.agent_end"):
+            print()
+            return 0
+    return 0
+
+
+def cmd_settings(args) -> int:
+    """Show the orchestration settings.
+
+    Prefers a running server (so it reflects the same view the UI uses), but
+    falls back to reading mi.toml directly, because "show me my settings" must
+    work before anything is deployed.
+    """
+    client = _client(args)
+    if args.server or client.alive():
+        data = client.settings(project=getattr(args, "member", "") or "")
+        emit(data, args.json, _print_settings)
+        return 0
+    project = _project(args)
+    from . import config as config_mod
+    view = config_mod.view(project.root)
+    emit(view, args.json, _print_settings)
+    return 0
+
+
+def _print_settings(view: dict) -> None:
+    project = view.get("project") or {}
+    print(f"project: {project.get('name')}  plugin={project.get('plugin', 'generic')}")
+    print("targets:")
+    for name, t in sorted((view.get("targets") or {}).items()):
+        print(f"  {name:<12} {t.get('kind'):<8} {t.get('host') or ''}")
+    print("stages:")
+    for name, st in sorted((view.get("stages") or {}).items()):
+        flags = []
+        if st.get("heavy"):
+            flags.append("heavy")
+        if st.get("gpu"):
+            flags.append(f"gpu{st['gpu']}")
+        print(f"  {name:<12} {st.get('target'):<10} {st.get('est_min_per_item') or 0:>6} min  "
+              f"{' '.join(flags)}")
+        if st.get("deps"):
+            print(f"  {'':<12} deps: {', '.join(st['deps'])}")
 
 
 def cmd_serve(args) -> int:
@@ -756,6 +940,36 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("plugins", help="list plugins the harness can load")
     s.add_argument("--path", action="append", help="extra directory of plugins")
     s.set_defaults(func=cmd_plugins)
+
+    s = sub.add_parser("jobs", help="list / submit / cancel / watch server jobs")
+    s.add_argument("--server", default="", help="base URL (default: $MI_SERVER or localhost:8099)")
+    s.add_argument("--submit", metavar="STAGE")
+    s.add_argument("--set", action="append", metavar="k=v", default=[])
+    s.add_argument("--cancel", metavar="JOB_ID")
+    s.add_argument("--watch", metavar="JOB_ID", nargs="?", const="")
+    s.set_defaults(func=cmd_jobs)
+
+    s = sub.add_parser("files", help="list / read / write files through the server")
+    s.add_argument("action", choices=["ls", "cat", "write"])
+    s.add_argument("path", nargs="?")
+    s.add_argument("--server", default="")
+    s.add_argument("--text", default="")
+    s.add_argument("--stdin", action="store_true", help="write: read content from stdin")
+    s.add_argument("--expect-sha", action="store_true", help="write: refuse if the file changed")
+    s.set_defaults(func=cmd_files)
+
+    s = sub.add_parser("chat", help="talk to the embedded agent")
+    s.add_argument("message", nargs="*")
+    s.add_argument("--server", default="")
+    s.add_argument("--status", action="store_true", help="is an agent attached?")
+    s.add_argument("--abort", action="store_true", help="stop the current run")
+    s.add_argument("--no-wait", action="store_true", help="return once the run starts")
+    s.set_defaults(func=cmd_chat)
+
+    s = sub.add_parser("settings", help="show the orchestration settings")
+    s.add_argument("action", nargs="?", default="show", choices=["show"])
+    s.add_argument("--server", default="")
+    s.set_defaults(func=cmd_settings)
 
     s = sub.add_parser("serve", help="run the resident server (API + viewer)")
     s.add_argument("--host", default="127.0.0.1")

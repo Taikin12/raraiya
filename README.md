@@ -200,6 +200,39 @@ records it produces; `POST /api/notes` → the note's `著者`; proposal promoti
 `approved_by` (the *first* decision is kept, so a later re-approval does not
 erase who rejected it).
 
+## The CLI is the whole interface
+
+Everything the web UI does, `mi` does too — the UI is a view over the same API.
+Commands that need a long-lived process (jobs, chat) talk to a running server;
+the rest work locally.
+
+```console
+$ mi jobs                                  # list server jobs
+$ mi jobs --submit screen                  # queue a stage
+$ mi jobs --watch job-0003                 # follow it, streaming the log
+$ mi jobs --cancel job-0003
+
+$ mi files ls                              # browse
+$ mi files cat mi.toml
+$ mi files write note.md --stdin           # --expect-sha refuses a stale write
+
+$ mi chat "NiMo の dG_OH をまとめて"         # stream the agent's answer
+$ mi chat --status                         # is an agent attached?
+$ mi chat --abort
+
+$ mi settings                              # the same view the settings screen shows
+```
+
+Point any of them at another machine:
+
+```bash
+MI_SERVER=http://compute:8099 mi jobs
+mi jobs --server http://compute:8099
+```
+
+No discovery: a CLI that silently talks to a different host is a debugging trap,
+so the target is explicit (`--server`, then `MI_SERVER`, then localhost).
+
 ## Workspaces: open a folder, switch, come back
 
 Like an editor. The sidebar header opens a folder picker: navigate to any
@@ -365,6 +398,10 @@ as prose, versioned with the code.
 | `mi workspace` | list the workspace's projects |
 | `mi new <name>` | scaffold a project that runs |
 | `mi plugins` | list available plugins |
+| `mi jobs [--submit S] [--watch ID] [--cancel ID]` | server jobs |
+| `mi files {ls,cat,write}` | browse and edit through the server |
+| `mi chat [MSG...] [--status] [--abort]` | the embedded agent |
+| `mi settings` | the orchestration view |
 | `mi serve [-w PATH ...]` | server: API, queue, events, viewer |
 | `mi status` | stages, record and metric counts |
 | `mi plan <stage...>` | dry run: command, target, cost, approval |

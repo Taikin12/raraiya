@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mi-cairn"
-version = "0.5.0"
+version = "0.6.0"
 description = "Cairn: a harness for computational research with declared stages, provenance, and a record contract that agents cannot fake."
 readme = "README.md"
 requires-python = ">=3.11"

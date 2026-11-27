@@ -217,8 +217,9 @@ def test_server_refuses_writes_when_read_only(tmp_path):
     from mi.server.http import App
     root = Path(__file__).resolve().parent.parent / "examples" / "workspace"
     app = App(root, allow_write=False)
-    result = app.submit({"project": "HER", "stage": "run"})
-    assert "error" in result and "read-only" in result["error"]
+    from mi.server.http import ReadOnly
+    with pytest.raises(ReadOnly, match="read-only"):
+        app.submit({"project": "HER", "stage": "run"})
     app.queue.stop()
 
 
