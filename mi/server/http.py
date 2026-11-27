@@ -31,6 +31,7 @@ from .. import proposal as proposal_mod
 from .. import registry, report
 from ..plugin import load as load_plugin
 from .. import workspace as workspace_mod
+from . import files as files_mod
 from .events import Bus
 from .queue import Queue
 from .worker import Runner
@@ -40,11 +41,12 @@ class App:
     """Long-lived state: the workspace, the bus, the queue, the worker."""
 
     def __init__(self, root: Path, *, workers: int = 1, allow_write: bool = False,
-                 token: str = ""):
+                 token: str = "", agent=None):
         self.root = root
         self.bus = Bus()
         self.allow_write = allow_write
         self.token = token
+        self.agent = agent
 
         try:
             self.workspace = workspace_mod.load(root)
@@ -93,6 +95,62 @@ class App:
 
     def conn(self, project: manifest_mod.Project):
         return registry.connect(project.root / ".mi" / "index.sqlite")
+
+    # -------------------------------------------------- files
+
+    def tree(self, project_name: str = "", path: str = "") -> dict:
+        project = self.project(project_name)
+        return {
+            "project": project.name,
+            "root": str(project.root),
+            "path": path,
+            "entries": [e.as_dict() for e in files_mod.list_dir(project.root, path)],
+        }
+
+    def file(self, project_name: str, path: str) -> dict:
+        project = self.project(project_name)
+        return files_mod.read_file(project.root, path)
+
+    # -------------------------------------------------- chat
+
+    def chat(self, payload: dict) -> dict:
+        """Relay a message to an agent, or explain that none is configured.
+
+        Pretending to be an assistant is worse than saying "not wired": a fake
+        reply that looks plausible is exactly the failure mode this whole tool
+        exists to prevent. So without an agent, the endpoint answers with what it
+        *can* do (the read-only API) and how to connect one.
+        """
+        message = (payload or {}).get("message", "").strip()
+        if not message:
+            return {"error": "message is required"}
+        project = (payload or {}).get("project") or ""
+        agent = self.agent
+        if agent is None:
+            return {
+                "reply": None,
+                "error": (
+                    "エージェントが未接続です。`mi serve --agent 'pi --mode rpc'` のように"
+                    "起動すると、この欄から Pi に依頼できます。\n"
+                    "接続していない間も、CLI からは同じ操作ができます："
+                    "mi records / mi propose / mi run。"
+                ),
+                "actions": [f"project={self.project_name(project)}"],
+            }
+        return agent.send(message, project=self.project_name(project))
+
+    def save_file(self, payload: dict) -> dict:
+        if not self.allow_write:
+            return {"error": "read-only server (start with --allow-write)"}
+        project = self.project(payload.get("project", ""))
+        result = files_mod.write_file(
+            project.root,
+            payload["path"],
+            payload.get("text", ""),
+            expect_sha=payload.get("sha256"),
+        )
+        self.bus.publish("file.saved", project=project.name, path=result["path"])
+        return result
 
     # -------------------------------------------------- reads
 
@@ -264,6 +322,10 @@ def make_handler(app: App):
                     detail = app.record(path[len("/api/record/"):], project)
                     return self._json(detail or {"error": "not found"},
                                       200 if detail else 404)
+                if path == "/api/tree":
+                    return self._json(app.tree(project, query.get("path", "")))
+                if path == "/api/file":
+                    return self._json(app.file(project, query.get("path", "")))
                 if path == "/api/jobs":
                     return self._json([j.as_dict() for j in app.queue.all()])
                 if path.startswith("/api/jobs/"):
@@ -274,6 +336,8 @@ def make_handler(app: App):
                     return self._sse(int(query.get("last_id", "0") or 0), query)
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
+            except files_mod.PathError as exc:
+                return self._json({"error": str(exc)}, 400)
 
             self._static(path)
 
@@ -283,6 +347,10 @@ def make_handler(app: App):
             path = urlparse(self.path).path
             body = self._body()
             try:
+                if path == "/api/file":
+                    return self._json(app.save_file(body))
+                if path == "/api/chat":
+                    return self._json(app.chat(body))
                 if path == "/api/jobs":
                     return self._json(app.submit(body))
                 if path.startswith("/api/jobs/") and path.endswith("/cancel"):
@@ -292,6 +360,8 @@ def make_handler(app: App):
                     return self._json(app.proposals_promote(body))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
+            except files_mod.PathError as exc:
+                return self._json({"error": str(exc)}, 400)
             except PermissionError as exc:
                 return self._json({"error": str(exc)}, 403)
             except proposal_mod.ProposalError as exc:
@@ -340,8 +410,13 @@ def make_handler(app: App):
 
 
 def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8099,
-          workers: int = 1, allow_write: bool = False, token: str = "") -> None:
-    app = App(root, workers=workers, allow_write=allow_write, token=token)
+          workers: int = 1, allow_write: bool = False, token: str = "",
+          agent_command: str = "") -> None:
+    agent = None
+    if agent_command:
+        from .agent import RpcAgent
+        agent = RpcAgent(agent_command, root)
+    app = App(root, workers=workers, allow_write=allow_write, token=token, agent=agent)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
     print(f"Cairn serve {mode}: http://{host}:{port}/  ({app.name})")

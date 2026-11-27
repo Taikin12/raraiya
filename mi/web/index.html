@@ -10,101 +10,81 @@
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<a class="skip" href="#main">本文へスキップ</a>
+<a class="skip" href="#editor">本文へスキップ</a>
 
-<header class="topbar">
-  <h1>mi<span class="dim">-harness</span></h1>
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="records" role="tab" aria-selected="true">記録</button>
-    <button class="tab" data-tab="proposals" role="tab" aria-selected="false">提案</button>
-    <button class="tab" data-tab="about" role="tab" aria-selected="false">これは何？</button>
-  </nav>
-  <label class="field ws">
-    <span class="sr">プロジェクト</span>
-    <select id="project" hidden></select>
-  </label>
-  <div id="summary" class="summary" aria-live="polite">読み込み中…</div>
-</header>
+<div class="workbench">
 
-<main id="main">
-  <!-- ---------------------------------------------------------- records -->
-  <section id="tab-records" class="pane" role="tabpanel">
-    <div class="controls">
-      <label class="field">
-        <span>指標</span>
-        <select id="metric"></select>
-      </label>
-      <label class="field">
-        <span>モデル</span>
-        <select id="method"><option value="">すべて</option></select>
-      </label>
-      <label class="field check">
-        <input type="checkbox" id="grouped" checked />
-        <span>反復をまとめる</span>
-      </label>
+  <!-- ---------------------------------------------------------- left -->
+  <aside class="sidebar" id="sidebar" aria-label="ファイル">
+    <div class="side-head">
+      <span class="brand">Cairn</span>
+      <select id="project" aria-label="プロジェクト"></select>
+    </div>
+    <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
+    <div class="side-foot"><span id="status-line">…</span></div>
+  </aside>
+
+  <!-- --------------------------------------------------------- centre -->
+  <main class="centre" id="editor">
+    <nav class="tabs" id="tabs" role="tablist" aria-label="開いているファイル"></nav>
+
+    <!-- code editor -->
+    <div class="pane editor-pane" id="pane-editor">
+      <div class="empty-hint" id="editor-empty">
+        <p>左のツリーからファイルを開いてください。</p>
+        <p class="dim">記録を見るには上部の「記録」タブへ。</p>
+      </div>
+      <textarea id="editor-text" spellcheck="false" aria-label="ファイル内容" hidden></textarea>
     </div>
 
-    <div class="stats" id="stats"></div>
-
-    <figure class="figure">
-      <figcaption id="chart-cap"></figcaption>
-      <svg id="chart" viewBox="0 0 900 420" role="img" aria-label="指標の分布"></svg>
-      <div id="legend" class="legend"></div>
-    </figure>
-
-    <div class="table-wrap">
-      <table id="table">
-        <caption id="table-cap"></caption>
-        <thead><tr><th>record</th><th>条件</th><th>値</th><th>site</th></tr></thead>
-        <tbody></tbody>
-      </table>
+    <!-- records -->
+    <div class="pane records-pane" id="pane-records" hidden>
+      <div class="controls">
+        <label class="field"><span>指標</span><select id="metric"></select></label>
+        <label class="field"><span>モデル</span><select id="method"><option value="">すべて</option></select></label>
+        <label class="field check"><input type="checkbox" id="grouped" checked /><span>反復をまとめる</span></label>
+      </div>
+      <div class="stats" id="stats"></div>
+      <figure class="figure">
+        <figcaption id="chart-cap"></figcaption>
+        <svg id="chart" viewBox="0 0 900 400" role="img" aria-label="指標の分布"></svg>
+        <div id="legend" class="legend"></div>
+      </figure>
+      <div class="table-wrap">
+        <table id="table">
+          <caption id="table-cap"></caption>
+          <thead><tr><th>record</th><th>条件</th><th>値</th><th>site</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
-    <p class="note">
-      数値は <code>runs/**/result.json</code> から直接描画しています。
-      この画面は読み取り専用で、実行や承認は CLI 側にあります。
-    </p>
-  </section>
 
-  <!-- -------------------------------------------------------- proposals -->
-  <section id="tab-proposals" class="pane" role="tabpanel" hidden>
-    <p class="lead">
-      <code>mi propose</code> が GP で出した候補です。提案は記録ではなく、承認するまで計算は走りません。
-    </p>
-    <div id="proposals" class="cards"></div>
-  </section>
+    <!-- proposals -->
+    <div class="pane proposals-pane" id="pane-proposals" hidden>
+      <div id="proposals" class="cards"></div>
+    </div>
 
-  <!-- ------------------------------------------------------------ about -->
-  <section id="tab-about" class="pane prose" role="tabpanel" hidden>
-    <h2>これは何？</h2>
-    <p>
-      計算研究用の小さなハーネスです。ステージを <code>mi.toml</code> に宣言し、
-      実行すると結果が <strong>record</strong>（<code>mi.result/1</code> の JSON）として残ります。
-      record が原本で、この画面の索引はそこから作り直せます。
-    </p>
+    <!-- jobs -->
+    <div class="pane jobs-pane" id="pane-jobs" hidden>
+      <div id="jobs"></div>
+    </div>
+  </main>
 
-    <h2>3つの決まり</h2>
-    <ul>
-      <li><strong>exec と record は別</strong> — 1回の実行（モデル読み込み込み）が多数の record を生みます。</li>
-      <li><strong>提案は結果ではない</strong> — 別スキーマ・別ディレクトリ。AI は提案を書けても metric は書けません。</li>
-      <li><strong>重い計算は承認が要る</strong> — 推定コストが予算を超えたら、フィンガープリント付きの承認が必要です。</li>
-    </ul>
-
-    <h2>この画面でできないこと</h2>
-    <p>
-      実行・承認・編集は意図的に置いていません。ブラウザが計算資源を使う2つ目の
-      無監査な経路にならないようにするためです。CLI（<code>mi run</code>,
-      <code>mi approve</code>）が唯一の入口です。
-    </p>
-
-    <h2>コマンド</h2>
-    <pre><code>mi status
-mi plan screen
-mi run screen
-mi records --metric dG_H --method uma
-mi propose --metric dG_H --n 5
-mi report --metric dG_H --out note.md</code></pre>
-  </section>
-</main>
+  <!-- ---------------------------------------------------------- right -->
+  <aside class="chat" id="chat" aria-label="AI アシスタント">
+    <div class="chat-head">
+      <span>アシスタント</span>
+      <span class="chat-badge" id="chat-model">Pi</span>
+    </div>
+    <div class="chat-log" id="chat-log" aria-live="polite"></div>
+    <form class="chat-form" id="chat-form">
+      <textarea id="chat-input" rows="2" placeholder="何をしますか（例: NiMo の dG_OH を見せて）"></textarea>
+      <div class="chat-actions">
+        <button type="submit" class="btn primary">送信</button>
+      </div>
+    </form>
+  </aside>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>

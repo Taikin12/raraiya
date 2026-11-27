@@ -183,6 +183,7 @@ def cmd_serve(args) -> int:
         workers=args.workers,
         allow_write=args.allow_write,
         token=os.getenv("MI_SERVER_TOKEN", "") if args.token is None else args.token,
+        agent_command=args.agent or os.getenv("MI_AGENT_COMMAND", ""),
     )
     return 0
 
@@ -1041,6 +1042,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="permit POST /api/jobs and proposal promotion from the browser")
     s.add_argument("--token", default=None,
                    help="require this bearer token for writes (default: $MI_SERVER_TOKEN)")
+    s.add_argument("--agent", default="",
+                   help="command for the chat agent, e.g. \"pi --mode rpc\" (default: $MI_AGENT_COMMAND)")
     s.add_argument("--verbose", action="store_true")
     s.set_defaults(func=cmd_serve)
 
