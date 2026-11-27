@@ -65,6 +65,55 @@ def _is_ref(plugin: Plugin, row: dict) -> bool:
     return surface in {r.lower() for r in getattr(plugin, "references", set())}
 
 
+def group(rows: list[dict], plugin: Plugin) -> list[dict]:
+    """Collapse replicate records into one entry per condition.
+
+    Reports should answer "which composition is best", not "which of six seeds
+    of the same composition happened to land lowest". When a plugin defines
+    ``group_key``, records sharing a key are averaged (mean, sd over
+    replicates), which also turns the seed spread into the uncertainty it
+    actually is.
+    """
+    if not any(plugin.group_key(r.get("params") or {}) for r in rows):
+        return rows
+
+    buckets: dict[str, list[dict]] = {}
+    ungrouped: list[dict] = []
+    for row in rows:
+        key = plugin.group_key(row.get("params") or {})
+        if key is None:
+            ungrouped.append(row)
+        else:
+            buckets.setdefault(key, []).append(row)
+
+    out = list(ungrouped)
+    for key, members in buckets.items():
+        values = [m["value"] for m in members if m.get("value") is not None]
+        if not values:
+            continue
+        mean = sum(values) / len(values)
+        sd = None
+        if len(values) > 1:
+            var = sum((v - mean) ** 2 for v in values) / (len(values) - 1)
+            sd = var ** 0.5
+        if len(members) == 1:
+            # Nothing to average; keep the real record id so the note can cite it.
+            out.extend(members)
+            continue
+        best_member = min(members, key=lambda m: abs(m["value"]))
+        out.append(
+            {
+                **best_member,
+                "record": key,
+                "value": mean,
+                "sd": sd,
+                "n": len(values),
+                "replicates": [m["record"] for m in members],
+            }
+        )
+    return out
+
+
 class _V:
     """Adapter so plugin.rank_key can be reused on plain dicts."""
 
@@ -76,6 +125,7 @@ class _V:
 
 def make_note(project: Project, plugin: Plugin, exp_name: str, metric: str, rows: list[dict],
               *, stage: str = "", source: str = "", description: str = "") -> str:
+    rows = group(rows, plugin)
     st = summarise(rows, plugin, metric)
     unit = (rows[0].get("unit") if rows else "") or ""
     label = plugin.better_label(metric)
@@ -102,6 +152,7 @@ def make_note(project: Project, plugin: Plugin, exp_name: str, metric: str, rows
             f"| 範囲 | {fmt(st['min'], unit)} 〜 {fmt(st['max'], unit)} |",
             f"| 最良（{label}） | {b['record']} = {fmt(b['value'], unit)} |",
             f"| sd 付き | {st['with_sd']} / {st['n']} |",
+
             f"| 最大 sd | {fmt(st['max_sd'], unit)} |",
             "",
         ]
@@ -121,12 +172,17 @@ def make_note(project: Project, plugin: Plugin, exp_name: str, metric: str, rows
         ]
         for r in sorted(rows, key=lambda r: plugin.rank_key(metric)(_V(r)))[:8]:
             sd = f" ± {fmt(r['sd'], '')}" if r.get("sd") is not None else ""
-            lines.append(f"| {r['record']} | {composition(r.get('params', {}))} | {fmt(r['value'], unit)}{sd} |")
+            n = f" (n={r['n']})" if r.get("n") else ""
+            lines.append(f"| {r['record']} | {composition(r.get('params', {}))} | {fmt(r['value'], unit)}{sd}{n} |")
         lines += [
             "",
             "## 限界",
             "",
             "- 数値は計算由来であり、実験による実測ではない。",
+            *(["- 反復（seed 等）を平均した行の sd は標本標準偏差（n−1）。"
+               "既存の集計が母標準偏差（n）を使っている場合、"
+               f"sd は √(n/(n−1)) 倍だけ大きく出る（n=2 で 1.41 倍）。"]
+              if any("replicates" in r for r in rows) else []),
             "- このノートの数値は record から機械的に生成。解釈は人間が追記する。",
             "",
         ]
@@ -141,6 +197,7 @@ def write_note(path: Path, text: str) -> Path:
 
 def make_deck(project: Project, plugin: Plugin, exp_name: str, metric: str, rows: list[dict],
               *, title: str = "") -> str:
+    rows = group(rows, plugin)
     st = summarise(rows, plugin, metric)
     unit = (rows[0].get("unit") if rows else "") or ""
     label = plugin.better_label(metric)

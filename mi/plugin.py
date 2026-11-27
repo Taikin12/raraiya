@@ -95,8 +95,8 @@ class Plugin:
             return [float(v) for v in x]
         return None
 
-    def candidates(self, rows: list[dict], n: int, rng) -> list[dict]:
-        """Propose parameter dicts to score.
+    def candidates(self, rows: list[dict], samples: int, rng) -> list[dict]:
+        """Return roughly ``samples`` parameter dicts to score.
 
         The default perturbs observed points. It is deliberately local: a GP has
         no information far from its data, so sampling a wide box would let
@@ -126,7 +126,7 @@ class Plugin:
         hi = [max(b[d] for b in bases) for d in range(dims)]
 
         out: list[dict] = []
-        for _ in range(max(n * 40, 400)):
+        for _ in range(samples):
             base = rng.choice(bases)
             vec = [min(max(v + rng.gauss(0, 0.12 * s), l), h)
                    for v, s, l, h in zip(base, spread, lo, hi)]
@@ -135,6 +135,17 @@ class Plugin:
                 continue
             out.append(params)
         return out
+
+    def group_key(self, params: dict) -> str | None:
+        """Which records measure the *same* condition and may be averaged.
+
+        A project that repeats a calculation with different random seeds, or on
+        the same system with different initial structures, wants those treated
+        as replicates rather than as competing candidates. Return a stable key
+        for such a group (``"NiMo25_111"`` for ``NiMo25s3_111``), or ``None``
+        when each record stands alone.
+        """
+        return None
 
     def cross_check(self, rows_by_metric: dict[str, list[dict]]) -> list[str]:
         """Observations that need more than one metric to see.

@@ -17,6 +17,7 @@ Two kinds of numbered knowledge live here rather than in the harness:
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from pathlib import Path
 
@@ -151,7 +152,7 @@ class HERPlugin(Plugin):
             return None
         return [frac.get(el, 0.0) for el in self.dopants]
 
-    def candidates(self, rows: list[dict], n: int, rng) -> list[dict]:
+    def candidates(self, rows: list[dict], samples: int, rng) -> list[dict]:
         """Only move dopant fractions inside the binary families already measured.
 
         Two reasons this is not laziness:
@@ -175,7 +176,7 @@ class HERPlugin(Plugin):
         for (major, minor), fracs in sorted(by_family.items()):
             lo = max(0.01, min(fracs) - 0.10)
             hi = min(0.90, max(fracs) + 0.10)
-            for _ in range(max(n * 12, 60)):
+            for _ in range(max(samples // max(len(by_family), 1), 1)):
                 f = rng.uniform(lo, hi)
                 out.append(
                     {
@@ -185,6 +186,16 @@ class HERPlugin(Plugin):
                     }
                 )
         return out
+
+    @staticmethod
+    def group_key(params: dict) -> str | None:
+        """Strip the ensemble seed: ``NiMo25s3_111`` and ``NiMo25s0_111`` are
+        replicates of the same random solid solution, and the spread between
+        them *is* the uncertainty (HER/NOTES.md warns about exactly this)."""
+        surface = str(params.get("surface") or "")
+        if not surface:
+            return None
+        return re.sub(r"s\d+_", "_", surface)
 
     @staticmethod
     def _family(frac: dict[str, float]) -> tuple[str, str] | None:

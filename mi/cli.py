@@ -154,12 +154,30 @@ def cmd_records(args) -> int:
     project = _project(args)
     db = _db(project)
     if args.metric:
-        rows = registry.series(db, args.metric, project.name)
+        rows = registry.series(db, args.metric, project.name, args.method)
         emit(rows, args.json, lambda rs: _print_table(rs))
+        return 0
+    if args.method:
+        q = ("SELECT r.id, r.stage, r.status FROM records r "
+             "JOIN metrics m ON m.record_id = r.id "
+             "WHERE r.project=? AND m.method=? GROUP BY r.id ORDER BY r.id")
+        rows = [dict(r) for r in db.execute(q, (project.name, args.method))]
+        emit(rows, args.json, lambda rs: _print_table(rs, ["id", "stage", "status"]))
         return 0
     q = "SELECT id, stage, status FROM records WHERE project=?"
     rows = [dict(r) for r in db.execute(q, (project.name,))]
     emit(rows, args.json, lambda rs: _print_table(rs, ["id", "stage", "status"]))
+    return 0
+
+
+def cmd_methods(args) -> int:
+    project = _project(args)
+    db = _db(project)
+    q = ("SELECT m.method, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
+         "WHERE r.project=? AND m.method != '' GROUP BY m.method ORDER BY c DESC")
+    rows = [{"method": r["method"], "metrics": r["c"]} for r in db.execute(q, (project.name,))]
+    emit(rows, args.json,
+         lambda rs: [print(f"{r['method']:<14} {r['metrics']} metrics") for r in rs] or print("(none)"))
     return 0
 
 
@@ -296,9 +314,13 @@ def cmd_propose(args) -> int:
     if not metric:
         print("no metrics collected; run `mi collect` first", file=sys.stderr)
         return 1
-    rows = [r for r in registry.series(db, metric, project.name) if r.get("value") is not None]
+    rows = [
+        r for r in registry.series(db, metric, project.name, args.method)
+        if r.get("value") is not None
+    ]
     try:
-        found = optimize.propose(plugin, rows, metric, n=args.n, seed=args.seed)
+        found = optimize.propose(plugin, rows, metric, n=args.n, seed=args.seed,
+                                 samples=args.samples)
     except ValueError as exc:
         print(f"cannot propose: {exc}", file=sys.stderr)
         return 1
@@ -423,10 +445,11 @@ def cmd_report(args) -> int:
     if not metric:
         print("no metrics collected; run `mi collect` first", file=sys.stderr)
         return 1
-    rows = registry.series(db, metric, project.name)
+    rows = registry.series(db, metric, project.name, args.method)
     text = report.make_note(
         project, plugin, args.title or project.name, metric, rows,
-        stage=args.stage or "", source=f"{project.root}/{project.result_dir}",
+        stage=args.stage or "",
+        source=f"{project.root}/{project.result_dir}" + (f" (method={args.method})" if args.method else ""),
     )
     out = Path(args.out or f"{project.name}-{metric}.md")
     report.write_note(out, text)
@@ -470,6 +493,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("records", help="list records or one metric's series")
     s.add_argument("--metric")
+    s.add_argument("--method", help="restrict to one model/method, e.g. uma")
     s.set_defaults(func=cmd_records)
 
     s = sub.add_parser("record", help="show one record")
@@ -498,8 +522,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("propose", help="propose the next experiments (Bayesian optimisation)")
     s.add_argument("--metric")
+    s.add_argument("--method", help="restrict the training data to one model, e.g. uma")
     s.add_argument("--n", type=int, default=5)
     s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--samples", type=int, default=4000,
+                   help="candidates to score (higher = slower, wider search)")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=cmd_propose)
 
@@ -512,8 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("status")
     s.set_defaults(func=cmd_promote)
 
+    s = sub.add_parser("methods", help="list the models/methods present in the records")
+    s.set_defaults(func=cmd_methods)
+
     s = sub.add_parser("report", help="generate a note (and optionally a deck)")
     s.add_argument("--metric")
+    s.add_argument("--method", help="restrict to one model/method, e.g. uma")
     s.add_argument("--title")
     s.add_argument("--stage")
     s.add_argument("--out")

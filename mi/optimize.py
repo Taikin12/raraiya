@@ -117,9 +117,15 @@ def objective(value: float, metric: str, plugin: Plugin) -> float:
 
 
 def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
-            seed: int = 0, candidates: int = 4000,
+            seed: int = 0, samples: int = 4000,
             min_distance: float = 0.04) -> list[Proposal]:
-    """Fit a GP to the recorded values and return the n most promising params."""
+    """Fit a GP to the recorded values and return the n most promising params.
+
+    ``n`` is how many proposals to return; ``samples`` is how many candidates to
+    score. They are different numbers, and conflating them (passing the proposal
+    count as the plugin's sample budget) silently inflated the workload by two
+    orders of magnitude on real data.
+    """
     usable = []
     for row in rows:
         if row.get("value") is None:
@@ -140,25 +146,38 @@ def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
     best = min(u[1] for u in usable)
 
     rng = random.Random(seed)
-    pool = plugin.candidates([u[3] for u in usable], candidates, rng)
-    scored: list[Proposal] = []
+    pool = plugin.candidates([u[3] for u in usable], samples, rng)
+
+    # Encode each candidate once. ``features`` may be more than a dict lookup
+    # (the HER plugin parses a composition), so calling it again inside the
+    # de-duplication loop turned selection into an accidental O(n²) with a
+    # string parse on every inner step — fine for five fixtures, a hang on a
+    # real project.
+    scored: list[tuple[Proposal, list[float]]] = []
     for params in pool:
         vec = plugin.features(params)
         if vec is None:
             continue
         mu, var = gp.predict(vec)
-        scored.append(Proposal(params=params, predicted=mu, sd=math.sqrt(var),
-                               ei=expected_improvement(mu, var, best), score=0.0))
-    scored.sort(key=lambda p: -p.ei)
+        scored.append(
+            (
+                Proposal(params=params, predicted=mu, sd=math.sqrt(var),
+                         ei=expected_improvement(mu, var, best), score=0.0),
+                vec,
+            )
+        )
+    scored.sort(key=lambda pair: -pair[0].ei)
 
+    measured = [u[0] for u in usable]
     picked: list[Proposal] = []
-    for cand in scored:
-        vec = plugin.features(cand.params) or []
-        if any(_close(vec, plugin.features(p.params) or []) < min_distance for p in picked):
+    picked_vecs: list[list[float]] = []
+    for cand, vec in scored:
+        if any(_close(vec, pv) < min_distance for pv in picked_vecs):
             continue
-        if any(_close(vec, u[0]) < min_distance for u in usable):
+        if any(_close(vec, mv) < min_distance for mv in measured):
             continue
         picked.append(cand)
+        picked_vecs.append(vec)
         if len(picked) >= n:
             break
     return picked

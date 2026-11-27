@@ -120,7 +120,8 @@ def collect(project_root: Path, result_dir: str, db: sqlite3.Connection) -> dict
     return {"records": len(found), "new": len(seen)}
 
 
-def series(db: sqlite3.Connection, name: str, project: str | None = None) -> list[dict]:
+def series(db: sqlite3.Connection, name: str, project: str | None = None,
+           method: str | None = None) -> list[dict]:
     q = """SELECT r.id, r.project, r.stage, r.params, m.value, m.unit, m.sd, m.n, m.method, m.site
            FROM metrics m JOIN records r ON r.id = m.record_id
            WHERE m.name = ?"""
@@ -128,6 +129,9 @@ def series(db: sqlite3.Connection, name: str, project: str | None = None) -> lis
     if project:
         q += " AND r.project = ?"
         args.append(project)
+    if method:
+        q += " AND m.method = ?"
+        args.append(method)
     q += " ORDER BY r.id"
     out = []
     for row in db.execute(q, args):
