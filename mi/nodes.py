@@ -11,7 +11,7 @@ address is not something to commit.
     "gpu1": {
       "kind": "ssh",
       "host": "win11",
-      "workdir": "~/cairn-run",
+      "workdir": "~/raraiya-run",
       "gpus": [0, 1],
       "rsync_excludes": [".git", ".venv", "node_modules", "execs"]
     }

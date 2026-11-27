@@ -1,13 +1,13 @@
-# Cairn
+# Raraiya
 
-> A cairn is a stack of stones that tells the next person on the trail where the
-> path goes. This is the software version: every computed number leaves a marker
-> with the evidence of how it was made.
-
-Cairn is a small harness for computational research. You declare the stages that produce
+Raraiya is a small harness for computational research. You declare the stages that produce
 results, run them locally or over SSH, and every result becomes a **record**: a
 small JSON file with its numbers, its parameters, and the evidence of how it was
 produced.
+
+The `mi` prefix stays: the command is `mi`, the manifest is `mi.toml`, and the
+record schema is `mi.result/1`. Renaming those would orphan every existing
+project; the product name is the only thing that changes.
 
 It was built for materials-informatics projects (DFT, machine-learned potentials,
 continuum models on a GPU box) but contains nothing specific to those. If you can
@@ -50,14 +50,14 @@ CAIRN_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read
 **pip**
 
 ```bash
-pip install mi-cairn     # distribution name; the command is `mi`
-mi --version             # Cairn 0.4.0 (mi)
+pip install raraiya     # distribution name; the command is `mi`
+mi --version             # Raraiya 0.4.0 (mi)
 ```
 
 **From a checkout**
 
 ```bash
-git clone https://github.com/Taikin12/cairn && cd cairn
+git clone https://github.com/Taikin12/raraiya && cd raraiya
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/mi serve -w examples/workspace
 ```
@@ -69,7 +69,7 @@ the web UI, so there is no build step and no Node requirement.
 
 ```bash
 pi install .             # local checkout
-pi install git:github.com/Taikin12/cairn
+pi install git:github.com/Taikin12/raraiya
 ```
 
 ## Use
@@ -193,7 +193,7 @@ honest; a plausible wrong name would be worse.
 
 There is no login screen and no password store, deliberately: authentication is
 already handled by the proxy in front (Cloudflare Access for the hosted viewer).
-Cairn's job is to make sure the record says whose it is.
+Raraiya's job is to make sure the record says whose it is.
 
 Chains that carry the actor: `POST /api/jobs` → job → `exec.json` and the
 records it produces; `POST /api/notes` → the note's `著者`; proposal promotion →
@@ -239,9 +239,9 @@ Compute nodes live in `~/.mi-harness/compute_nodes.json`, because they belong to
 the person rather than the project (`MI_CONFIG_DIR` overrides the location):
 
 ```console
-$ mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/cairn' --gpus 0,1
+$ mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/raraiya' --gpus 0,1
 $ mi nodes
-  gpu1       ssh    win11                ~/cairn gpus=[0, 1]
+  gpu1       ssh    win11                ~/raraiya gpus=[0, 1]
 * local      local  -
 ```
 

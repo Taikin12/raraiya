@@ -43,11 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker build -t cairn:ci .
+        run: docker build -t raraiya:ci .
       - name: Run against the bundled example
         run: |
-          docker run -d --rm --name cairn -p 8099:8099 \
-            -v "$PWD/examples/workspace:/work:ro" cairn:ci
+          docker run -d --rm --name raraiya -p 8099:8099 \
+            -v "$PWD/examples/workspace:/work:ro" raraiya:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8099/api/status > /tmp/status.json; then break; fi
             sleep 1
@@ -61,5 +61,5 @@ jobs:
           assert data["records"] >= 1, data
           print("ok")
           PY
-          docker logs cairn
-          docker rm -f cairn
+          docker logs raraiya
+          docker rm -f raraiya

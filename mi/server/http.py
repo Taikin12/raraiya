@@ -573,7 +573,7 @@ def make_handler(app: App):
     web_root = resources.files("mi").joinpath("web")
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "cairn"
+        server_version = "raraiya"
 
         def log_message(self, fmt, *args):
             pass  # quiet; the event bus is the log
@@ -797,7 +797,7 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
     names = ", ".join(r.name for r in app.spaces.all())
-    print(f"Cairn serve {mode}: http://{host}:{port}/  ({names})")
+    print(f"Raraiya serve {mode}: http://{host}:{port}/  ({names})")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print("  listening beyond loopback: put this behind an authenticating proxy,",
               "or pass --token", flush=True)

@@ -3,9 +3,9 @@
 #   CAIRN_ROOT=~/MI docker compose -f docker-compose.rw.yml up
 #
 services:
-  cairn:
+  raraiya:
     build: .
-    image: cairn:local
+    image: raraiya:local
     ports:
       - "${CAIRN_PORT:-8099}:8099"
     volumes:

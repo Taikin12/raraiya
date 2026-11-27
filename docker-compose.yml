@@ -4,9 +4,9 @@
 #   CAIRN_ROOT=~/MI docker compose up       # your own folder, read/write
 #
 services:
-  cairn:
+  raraiya:
     build: .
-    image: cairn:local
+    image: raraiya:local
     ports:
       - "${CAIRN_PORT:-8099}:8099"
     volumes:

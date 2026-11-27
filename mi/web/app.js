@@ -1,6 +1,6 @@
 "use strict";
 
-/* Cairn workbench.
+/* Raraiya workbench.
  *
  * Three panes: a file tree, a centre area with tabs (editor / records /
  * proposals / jobs), and an assistant. Everything goes through the same HTTP
@@ -98,7 +98,7 @@ async function loadProject(name) {
   el.textContent = actor.name || "unknown";
   el.dataset.known = String((actor.name || "unknown") !== "unknown");
   el.title = `操作している人: ${actor.name || "unknown"}（${actor.source || "?"}）`;
-  document.title = `${status.project} — Cairn`;
+  document.title = `${status.project} — Raraiya`;
 }
 
 /* ---------------------------------------------------------------- tree */
@@ -462,7 +462,7 @@ async function loadHome() {
   try {
     data = await api(`${API}/overview`);
   } catch (err) {
-    $("#home-title").textContent = "Cairn";
+    $("#home-title").textContent = "Raraiya";
     $("#home-sub").textContent = `読み込めません: ${err.message}`;
     return;
   }

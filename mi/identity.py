@@ -8,7 +8,7 @@ something".
 Where the name comes from, in order:
 
 1. an explicit ``actor`` (CLI flag, API body) — for scripts
-2. ``X-Cairn-Actor`` — what the server sets after resolving a request
+2. ``X-Raraiya-Actor`` — what the server sets after resolving a request
 3. reverse-proxy identity headers — Cloudflare Access, Authentik, or any
    ``X-Auth-Request-*`` proxy; this is the normal case in deployment
 4. ``MI_ACTOR`` / the OS user — a local run by a human at a terminal

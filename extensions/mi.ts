@@ -1,5 +1,5 @@
 /**
- * Cairn — Pi extension.
+ * Raraiya — Pi extension.
  *
  * The extension is a thin client over the `mi` CLI. It deliberately contains no
  * scientific logic: every number, every threshold, every record comes from the

@@ -1,4 +1,4 @@
-"""A client for a running Cairn server.
+"""A client for a running Raraiya server.
 
 The server owns the things that need to be long-lived: the job queue, the event
 stream, the agent. The CLI owns everything that can be local. This module is the

@@ -1,6 +1,6 @@
 # HER
 
-A Cairn project. Start by reading `mi.toml`, then:
+A Raraiya project. Start by reading `mi.toml`, then:
 
 ```bash
 mi status

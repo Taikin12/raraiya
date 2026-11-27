@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.1] - Renamed to Raraiya
+
+The product is **Raraiya**. The distribution is `raraiya` (free on PyPI, npm and
+GitHub, unlike `cairn`).
+
+The `mi` prefix is unchanged on purpose: the command is still `mi`, the manifest
+`mi.toml`, and the schema `mi.result/1`. Renaming those would orphan every
+existing project and record; only the name people say out loud changed.
+
 ## [0.8.0] - Wave 2: limits and the watchdog
 
 ### Hard limits (policy)
@@ -216,12 +225,12 @@ covers everything and the UI is a view over the same API.
 
 ## [0.4.0] - 2026-11-27
 
-### Rename: Cairn
+### Rename: Raraiya
 
 A cairn is a stack of stones marking the path for whoever comes next; every
 computed number leaves a marker with the evidence of how it was made.
 
-The product is **Cairn**. The distribution is `mi-cairn` (the bare names were
+The product is **Raraiya**. The distribution is `raraiya` (the bare names were
 taken on PyPI and npm), and the CLI, config file (`mi.toml`) and schema
 (`mi.result/1`) keep the `mi` prefix so existing projects are untouched.
 
