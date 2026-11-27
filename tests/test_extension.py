@@ -77,10 +77,14 @@ def test_extension_registers_tools_and_gate(built):
         "}));\n"
     )
     data = json.loads(run_node(built, script))
-    assert data["tools"] == [
+    # Registration order. Assert as a set to avoid churn when tools are added
+    # in a different place, but require every tool to be present.
+    assert set(data["tools"]) == {
         "mi_status", "mi_records", "mi_record", "mi_plan", "mi_run",
-        "mi_approve", "mi_propose", "mi_proposals", "mi_promote", "mi_report",
-    ]
+        "mi_approve", "mi_propose", "mi_proposals", "mi_promote",
+        "mi_workspace", "mi_new", "mi_report",
+    }
+    assert len(data["tools"]) == len(set(data["tools"]))
     assert data["wellFormed"] is True
     assert data["blocked"] is True, "the gate must block direct compute"
     assert data["passthrough"] is True, "ordinary shell commands must not be blocked"

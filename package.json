@@ -1,6 +1,6 @@
 {
   "name": "mi-harness",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A small harness for computational research: declared stages, provenance, and a record contract that agents cannot fake.",
   "license": "MIT",
   "type": "module",

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.3.0] - 2026-11-27
+
+### Ecosystem layer
+
+- **Workspaces**: `mi.workspace.toml` lists member projects. `mi workspace` shows
+  them with their status, `mi --member NAME <cmd>` targets one from the workspace
+  root, and `mi serve` gets a project picker. Members stay independent, so each
+  project is still usable on its own.
+- **`mi new <name>`**: scaffolds a project that already runs — manifest, plugin
+  stub, example stage, README. It uses the generic plugin by default so
+  `mi run`, `mi ingest` and `mi report` work before any custom code is written.
+- **`mi plugins`**: lists built-in and local plugins. A project plugin shadows a
+  bundled one of the same name, so `her` can be forked locally.
+- **`mi serve`**: a read-only web UI (no build step, DADS tokens, no external
+  requests) with records, plots, proposals, and an empty state that says what to
+  run next. Running and approving stay in the CLI.
+
+### Fixes found by running against real data
+
+- `mi propose` hung on 66 observations: the plugin's sample count was being
+  passed the proposal count (`n*40` per proposal), and candidate de-duplication
+  re-encoded every candidate inside an O(n²) loop.
+- `mi records`/`report` mixed MLP models in one ranking. Added `--method` and
+  `mi methods`; the UI defaults to the best-covered method instead of blending
+  approximations.
+- Replicate seeds are grouped (`NiMo25s3_111` → `NiMo25_111`) and reported as
+  mean ± sample sd with n, which reproduces HER's `summary.csv` means exactly.
+- Generic plugin used the directory name as the project name, so a project whose
+  directory differed from `[project] name` appeared to have no records.
+- `mi serve` shared one sqlite connection across request threads; it now opens
+  one per request.
+- The plugin cache was keyed by name only, so `MI_PLUGIN_PATH` could not shadow
+  a bundled plugin that had already been loaded.
+
 ## [0.2.0] - 2026-11-27
 
 ### Bayesian optimisation

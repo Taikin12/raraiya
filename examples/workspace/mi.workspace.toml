@@ -1,0 +1,7 @@
+[workspace]
+name = "materials"
+members = [
+  "HER",
+  "permeation",
+  "plating",
+]

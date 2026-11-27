@@ -1,0 +1,18 @@
+# plating — mi.toml
+# See https://github.com/Taikin12/mi-harness for the schema.
+
+[project]
+name = "plating"
+# Start with the generic plugin so `mi run` / `mi ingest` work immediately.
+# Once you need custom parsing, set plugin = "plating" and fill in
+# plugins/plating.py.
+plugin = "generic"
+result_dir = "runs"
+
+[targets.local]
+kind = "local"
+
+[stages.run]
+cmd = "python3 scripts/run.py"
+est_min_per_item = 1
+params = { outputs = ["out/*.json"] }

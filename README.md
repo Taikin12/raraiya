@@ -90,6 +90,76 @@ NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
 The `NO` is the whole design: the agent cannot run 240 minutes of DFT because
 it decided to. A human approves that exact configuration first.
 
+## Workspace: several projects as one thing
+
+One project is a directory with `mi.toml`. Several are a **workspace**::
+
+```toml
+# mi.workspace.toml
+[workspace]
+name = "materials"
+members = ["HER", "hydrogenEmbrittlement", "plating"]
+```
+
+```console
+$ mi workspace
+materials  (/home/naoko/MI)
+  ok    HER                 plugin=her        stages=screen, dft
+  ok    hydrogen            plugin=generic    stages=md, fdm
+  FAIL  plating             no mi.toml found
+```
+
+Members stay independent — no shared state, no inheritance — so each is still
+usable on its own. From the workspace root, `mi --member HER status` targets one.
+
+## Growing the ecosystem
+
+Three commands keep the barrier low:
+
+```console
+$ mi new plating --plugin plating      # scaffold a project that already runs
+$ mi plugins                          # what plugins exist, built-in and local
+```
+
+`mi new` writes a `mi.toml`, a plugin stub, an example stage, and a README that
+says what to edit. The generated project uses the generic plugin, so
+`mi run` / `mi ingest` / `mi report` work immediately; you switch to a custom
+plugin when the parsing needs to be smarter than "one JSON file per result".
+
+A plugin is just a file:
+
+```python
+# <project>/plugins/plating.py
+from mi.plugin import ExecContext, Plugin
+from mi.record import Metric, Record
+
+class PlatingPlugin(Plugin):
+    name = "plating"
+    better = {"thickness_um": "max", "throw_ratio": "max"}
+
+    def split(self, ctx: ExecContext) -> list[Record]:
+        ...
+
+    def validate(self, record: Record) -> list[str]:
+        ...
+
+PLUGIN = PlatingPlugin()
+```
+
+Set `plugin = "plating"` in `mi.toml` and it is picked up from `<project>/plugins`
+without installing anything. A project plugin shadows a bundled one of the same
+name, so you can fork `her` locally instead of patching the harness.
+
+## Web UI
+
+```console
+$ mi serve                  # http://127.0.0.1:8099/
+$ mi serve --port 8100      # and from a workspace root, with a project picker
+```
+
+Read-only by design: records, plots, proposals. Running and approving stay in
+the CLI, so the browser never becomes a second, unaudited way to spend compute.
+
 ## The record
 
 ```json
@@ -217,6 +287,10 @@ as prose, versioned with the code.
 
 | command | purpose |
 | --- | --- |
+| `mi workspace` | list the workspace's projects |
+| `mi new <name>` | scaffold a project that runs |
+| `mi plugins` | list available plugins |
+| `mi serve` | read-only web UI |
 | `mi status` | stages, record and metric counts |
 | `mi plan <stage...>` | dry run: command, target, cost, approval |
 | `mi run <stage...>` | execute and collect |
@@ -247,18 +321,22 @@ mi/                  Python package (stdlib only, no numpy)
   registry.py        SQLite index (disposable)
   report.py          notes and decks
   plugin.py          the plugin interface
+  workspace.py       mi.workspace.toml (several projects)
+  scaffold.py        `mi new`
+  web/               the read-only viewer (no build step)
   plugins/           bundled plugins (generic, her)
 extensions/mi.ts     Pi extension
 skills/mi/           domain guidance for the agent
 prompts/             reusable prompts
 examples/her/        a working example with fixture data
+examples/workspace/  three projects, two of them empty
 tests/               pytest, including a TypeScript smoke test
 ```
 
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 57 tests
+python3 -m pytest tests -q      # 73 tests
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```

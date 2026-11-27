@@ -33,6 +33,12 @@ class ExecContext:
     env: dict
     argv: list[str]
     native_paths: list[Path]
+    #: the manifest's project name, which is not always the directory name
+    project: str = ""
+
+    def __post_init__(self):
+        if not self.project:
+            self.project = self.project_root.name
 
     def native(self, *patterns: str) -> list[Path]:
         out = []
@@ -157,7 +163,10 @@ class Plugin:
         return []
 
 
-_CACHE: dict[str, Plugin] = {}
+# Keyed by (name, resolved source) so setting MI_PLUGIN_PATH can shadow a
+# bundled plugin without a stale entry winning. Tests and long-lived servers
+# both depend on this.
+_CACHE: dict[tuple[str, str], Plugin] = {}
 
 
 def load(name: str) -> Plugin:
@@ -167,24 +176,28 @@ def load(name: str) -> Plugin:
     shadow ``her`` without forking the harness. Bundled plugins are imported as
     ``mi.plugins.<name>`` so their relative imports work.
     """
-    if name in _CACHE:
-        return _CACHE[name]
     for base in _external_paths():
         candidate = base / f"{name}.py"
         if candidate.is_file():
+            key = (name, str(candidate.resolve()))
+            if key in _CACHE:
+                return _CACHE[key]
             spec = importlib.util.spec_from_file_location(f"mi_plugin_{name}", candidate)
             if spec and spec.loader:
                 module = importlib.util.module_from_spec(spec)
                 sys.modules[spec.name] = module
                 spec.loader.exec_module(module)
-                _CACHE[name] = _instantiate(module)
-                return _CACHE[name]
+                _CACHE[key] = _instantiate(module)
+                return _CACHE[key]
+    key = (name, "bundled")
+    if key in _CACHE:
+        return _CACHE[key]
     try:
         module = importlib.import_module(f"mi.plugins.{name}")
     except ImportError:
         module = importlib.import_module("mi.plugins.generic")
-    _CACHE[name] = _instantiate(module)
-    return _CACHE[name]
+    _CACHE[key] = _instantiate(module)
+    return _CACHE[key]
 
 
 def _instantiate(module) -> Plugin:

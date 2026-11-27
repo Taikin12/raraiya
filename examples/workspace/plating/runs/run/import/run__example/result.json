@@ -1,0 +1,23 @@
+{
+  "schema": "mi.result/1",
+  "project": "plating",
+  "record": "run/example",
+  "stage": "run",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "source": "/home/taikin/mi-harness/examples/workspace/plating/out/example.json"
+  },
+  "metrics": [
+    {
+      "name": "example_metric",
+      "value": 1.0,
+      "unit": ""
+    }
+  ],
+  "artifacts": [],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest"
+  }
+}

@@ -70,6 +70,59 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "mi_workspace",
+    label: "MI workspace",
+    description:
+      "List the workspace's projects and whether each is configured. Use it to find out which project the user means when they name one.",
+    promptSnippet: "List workspace projects.",
+    promptGuidelines: [
+      "Call mi_workspace before assuming a project name; the workspace lists the real members.",
+    ],
+    parameters: Type.Object({}),
+    async execute(_id, _params, _signal, _onUpdate, ctx) {
+      const out = await pi.exec(MI, ["workspace", "--json"], { cwd: ctx.cwd, timeout: TIMEOUT_MS });
+      if (out.code !== 0) {
+        return text("No workspace here (no mi.workspace.toml).", { workspace: null });
+      }
+      const data = JSON.parse(out.stdout) as Record<string, unknown>;
+      const members = (data.members as Array<Record<string, unknown>>) ?? [];
+      return text(
+        [`${data.workspace} (${data.root})`,
+         ...members.map((m) => `${m.ok ? "ok  " : "FAIL"} ${m.name}${m.ok ? "" : ` — ${m.error}`}`)]
+          .join("\n"),
+        data,
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "mi_new",
+    label: "MI new project",
+    description:
+      "Scaffold a new project (mi.toml, plugin stub, example stage). Produces something that already runs with `mi status`.",
+    promptSnippet: "Create a new mi project.",
+    parameters: Type.Object({
+      name: Type.String(),
+      path: Type.Optional(Type.String({ description: "Directory (default: ./<name>)" })),
+      plugin: Type.Optional(Type.String({ description: "Custom plugin name to stub out" })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const args = ["new", String(params.name)];
+      if (params.path) args.push(String(params.path));
+      if (params.plugin) args.push("--plugin", String(params.plugin));
+      const ok = await ctx.ui.confirm(
+        "Create project?",
+        `${params.name}${params.path ? ` at ${params.path}` : ""}`,
+      );
+      if (!ok) return text("Cancelled.", { created: false });
+      const out = await mi(pi, args, ctx.cwd);
+      if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
+      const data = JSON.parse(out.stdout) as Record<string, unknown>;
+      return text(`created ${data.project} at ${data.root}`, data);
+    },
+  });
+
+  pi.registerTool({
     name: "mi_records",
     label: "MI records",
     description:

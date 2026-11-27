@@ -15,13 +15,30 @@ from pathlib import Path
 
 from . import __version__
 from . import manifest as manifest_mod
-from . import optimize, policy, proposal as proposal_mod, registry, report, runner
+from . import optimize, policy, proposal as proposal_mod, registry, report, runner, scaffold, workspace as workspace_mod
 from .plugin import ExecContext, load as load_plugin
 from .record import RecordError, discover, write_record
 
 
 def _project(args):
-    return manifest_mod.load(args.project)
+    """Resolve the project for a command.
+
+    ``-C`` wins. Otherwise, if the command names a member of the enclosing
+    workspace, use that member: ``mi --ws her status`` from the workspace root is
+    the natural way to talk about several projects.
+    """
+    if args.project:
+        return manifest_mod.load(args.project)
+    member = getattr(args, "member", None)
+    if member:
+        ws = workspace_mod.load()
+        found = ws.get(member)
+        if found is None:
+            raise manifest_mod.ManifestError(f"workspace {ws.name} has no member {member!r}")
+        if not found.ok:
+            raise manifest_mod.ManifestError(f"{member}: {found.error}")
+        return found.project
+    return manifest_mod.load()
 
 
 def _db(project):
@@ -38,6 +55,320 @@ def emit(obj, as_json: bool, pretty_fn=None) -> None:
 
 
 # ---------------------------------------------------------------- commands
+
+def cmd_workspace(args) -> int:
+    try:
+        ws = workspace_mod.load(args.path)
+    except manifest_mod.ManifestError as exc:
+        print(f"{exc}", file=sys.stderr)
+        print("create one with: mi workspace init --name materials --members HER plating", file=sys.stderr)
+        return 1
+    payload = {
+        "workspace": ws.name,
+        "root": str(ws.root),
+        "members": [
+            {
+                "name": m.name,
+                "path": str(m.path),
+                "ok": m.ok,
+                "error": m.error,
+                "stages": sorted(m.project.stages) if m.project else [],
+                "plugin": m.project.plugin if m.project else "",
+            }
+            for m in ws.members
+        ],
+    }
+
+    def pretty(data):
+        print(f"{data['workspace']}  ({data['root']})")
+        for m in data["members"]:
+            if m["ok"]:
+                print(f"  ok    {m['name']:<14} plugin={m['plugin']:<10} stages={', '.join(m['stages'])}")
+            else:
+                print(f"  FAIL  {m['name']:<14} {m['error']}")
+
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_workspace_init(args) -> int:
+    root = Path(args.path or ".").expanduser().resolve()
+    members = list(args.members or [])
+    path = workspace_mod.write(root, args.name or root.name, members)
+    print(f"wrote {path}")
+    for name in members:
+        member_dir = root / name
+        if (member_dir / "mi.toml").is_file():
+            print(f"  {name}: existing project")
+            continue
+        if args.create:
+            written = scaffold.create(member_dir, name, plugin=args.plugin)
+            print(f"  {name}: scaffolded ({len(written)} files)")
+        else:
+            print(f"  {name}: no mi.toml yet (use --create)")
+    return 0
+
+
+def cmd_new(args) -> int:
+    root = Path(args.path or args.name).expanduser().resolve()
+    try:
+        written = scaffold.create(root, args.name, plugin=args.plugin, force=args.force)
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    emit(
+        {"project": args.name, "root": str(root), "files": [str(p) for p in written]},
+        args.json,
+        lambda d: print(f"created {d['project']} at {d['root']}\n  "
+                        + "\n  ".join(str(Path(f).relative_to(d["root"])) for f in d["files"])),
+    )
+    return 0
+
+
+def cmd_plugins(args) -> int:
+    """List the plugins the harness can load."""
+    from importlib import resources
+
+    bundled = []
+    base = resources.files("mi").joinpath("plugins")
+    for entry in sorted(p.name for p in base.iterdir() if p.name.endswith(".py")):
+        if entry == "__init__.py":
+            continue
+        plugin = load_plugin(entry[:-3])
+        bundled.append({
+            "name": plugin.name,
+            "source": "builtin",
+            "better": plugin.better,
+            "references": sorted(getattr(plugin, "references", set())),
+        })
+
+    external = []
+    for path in args.path or []:
+        directory = Path(path).expanduser()
+        if not directory.is_dir():
+            continue
+        for file in sorted(directory.glob("*.py")):
+            if file.name.startswith("_"):
+                continue
+            import os
+            os.environ["MI_PLUGIN_PATH"] = str(directory)
+            plugin = load_plugin(file.stem)
+            external.append({"name": plugin.name, "source": str(file), "better": plugin.better})
+
+    payload = bundled + external
+    def pretty(rows):
+        for r in rows:
+            print(f"{r['name']:<14} {r['source']}")
+            if r.get("better"):
+                print(f"  better: {r['better']}")
+    emit(payload, args.json, pretty)
+    return 0
+
+
+def cmd_serve(args) -> int:
+    """Serve the read-only web UI plus a small JSON API.
+
+    Read-only by construction: the only verbs are GET. Approving a proposal or
+    running a stage stays in the CLI, where the policy and confirmation live.
+    That keeps the browser from becoming a second, unaudited way to spend
+    compute.
+    """
+    import http.server
+    import json as _json
+    import threading
+    from contextlib import closing
+    from importlib import resources
+    from urllib.parse import urlparse, parse_qs
+
+    # Serving from a workspace root is the natural case, so fall back to the
+    # first usable member instead of demanding a mi.toml above the browser.
+    try:
+        project = _project(args)
+        ws = None
+    except manifest_mod.ManifestError:
+        ws_probe = workspace_mod.load()
+        usable = [m for m in ws_probe.members if m.ok]
+        if not usable:
+            raise
+        project = usable[0].project
+        ws = ws_probe
+
+    web_root = resources.files("mi").joinpath("web")
+    plugin = load_plugin(project.plugin)
+
+    # A workspace, if there is one, lets the UI switch projects. It is optional:
+    # a single project is a workspace of one.
+    try:
+        ws = ws or workspace_mod.load()
+        members = [
+            {"name": m.name, "ok": m.ok, "error": m.error, "plugin": m.project.plugin if m.ok else ""}
+            for m in ws.members
+        ]
+        ws_name = ws.name
+    except manifest_mod.ManifestError:
+        members = [{"name": project.name, "ok": True, "error": "", "plugin": project.plugin}]
+        ws_name = project.name
+
+    def project_by_name(name: str):
+        """Resolve a project for an API request, defaulting to the served one."""
+        if not name or name == project.name:
+            return project, load_plugin(project.plugin)
+        for m in members:
+            if m["name"] == name and m["ok"]:
+                found = ws.get(name)
+                if found and found.ok:
+                    return found.project, load_plugin(found.project.plugin)
+        return project, load_plugin(project.plugin)
+
+    def conn_for(p):
+        return registry.connect(p.root / ".mi" / "index.sqlite")
+
+    # ThreadingHTTPServer handles each request in its own thread, and a sqlite3
+    # connection may only be used from the thread that created it, so every
+    # request opens its own (see conn_for / closing()).
+    def api_status(query: dict) -> dict:
+        which = (query.get("project") or [None])[0]
+        p, _ = project_by_name(which)
+        with closing(conn_for(p)) as conn:
+            records = conn.execute(
+                "SELECT COUNT(*) c FROM records WHERE project=?", (p.name,)
+            ).fetchone()["c"]
+            metrics = conn.execute(
+                "SELECT COUNT(DISTINCT m.name) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                "WHERE r.project=?",
+                (p.name,),
+            ).fetchone()["c"]
+            methods = [
+                {"method": r["method"], "metrics": r["c"]}
+                for r in conn.execute(
+                    "SELECT m.method, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                    "WHERE r.project=? AND m.method != '' GROUP BY m.method ORDER BY c DESC",
+                    (p.name,),
+                )
+            ]
+        return {
+            "project": p.name,
+            "root": str(p.root),
+            "workspace": ws_name,
+            "members": members,
+            "stages": sorted(p.stages),
+            "records": records,
+            "metrics": metrics,
+            "methods": methods,
+        }
+
+    def api_metrics(query: dict) -> list[dict]:
+        which = (query.get("project") or [None])[0]
+        p, _ = project_by_name(which)
+        with closing(conn_for(p)) as conn:
+            rows = conn.execute(
+                "SELECT m.name, m.unit, COUNT(*) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                "WHERE r.project=? GROUP BY m.name, m.unit ORDER BY c DESC",
+                (p.name,),
+            ).fetchall()
+        return [{"name": r["name"], "unit": r["unit"], "count": r["c"]} for r in rows]
+
+    def api_series(query: dict) -> dict:
+        name = (query.get("metric") or [None])[0]
+        if not name:
+            return {"error": "metric is required"}
+        method = (query.get("method") or [None])[0] or None
+        which = (query.get("project") or [None])[0]
+        p, plug = project_by_name(which)
+        with closing(conn_for(p)) as conn:
+            rows = registry.series(conn, name, p.name, method)
+        grouped = report.group(rows, plug)
+        return {
+            "metric": name,
+            "method": method,
+            "rows": rows,
+            "grouped": grouped,
+            "direction": plug.better_label(name),
+        }
+
+    def api_proposals(query: dict) -> list[dict]:
+        which = (query.get("project") or [None])[0]
+        p, _ = project_by_name(which)
+        return [
+            {
+                "id": prop.id, "title": prop.title, "status": prop.status, "metric": prop.metric,
+                "predicted": prop.predicted, "params": prop.params, "rationale": prop.rationale,
+                "proposed_by": prop.proposed_by, "created_at": prop.created_at,
+            }
+            for _path, prop in proposal_mod.discover(p.root)
+        ]
+
+    def api_record(record_id: str, query: dict) -> dict | None:
+        which = (query.get("project") or [None])[0]
+        p, _ = project_by_name(which)
+        with closing(conn_for(p)) as conn:
+            return registry.record_detail(conn, record_id)
+
+    routes = {
+        "/api/status": api_status,
+        "/api/metrics": api_metrics,
+        "/api/proposals": api_proposals,
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *fargs):  # quieter than the default
+            if args.verbose:
+                super().log_message(fmt, *fargs)
+
+        def _json(self, payload, status=200):
+            body = _json.dumps(payload, ensure_ascii=False, indent=2).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query)
+
+            if path == "/api/series":
+                return self._json(api_series(query))
+            if path.startswith("/api/record/"):
+                detail = api_record(path[len("/api/record/"):], query)
+                if detail is None:
+                    return self._json({"error": "not found"}, 404)
+                return self._json(detail)
+            if path in routes:
+                return self._json(routes[path](query))
+
+            rel = "index.html" if path in ("/", "") else path.lstrip("/")
+            target = web_root.joinpath(*rel.split("/"))
+            try:
+                data = target.read_bytes()
+            except (FileNotFoundError, IsADirectoryError, ValueError):
+                self.send_error(404, "not found")
+                return
+            ctype = {
+                ".html": "text/html; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".js": "text/javascript; charset=utf-8",
+                ".svg": "image/svg+xml",
+                ".json": "application/json",
+            }.get(target.suffix, "application/octet-stream")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"mi serve: http://{args.host}:{args.port}/  ({project.name}, {project.root})")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        server.server_close()
+    return 0
+
 
 def cmd_status(args) -> int:
     project = _project(args)
@@ -87,9 +418,10 @@ def cmd_ingest(args) -> int:
     stage = args.stage
     ctx = ExecContext(
         project_root=project.root,
+        project=project.name,
         exec_id=args.exec_id or "import",
         stage=stage,
-        params=dict(args.set or {}),
+        params={**project.stage(stage).params, **dict(args.set or {})},
         targets=[],
         env={"host": "import", "argv": "mi ingest"},
         argv=["mi", "ingest"],
@@ -263,9 +595,10 @@ def cmd_run(args) -> int:
         if not result.skipped and not args.dry_run:
             ctx = ExecContext(
                 project_root=project.root,
+                project=project.name,
                 exec_id=result.exec_id,
                 stage=name,
-                params=params,
+                params={**stage.params, **params},
                 targets=[p.stem for p in (project.root / "data" / "surfaces").glob("*.extxyz")],
                 env={"host": result.target, "argv": " ".join(result.argv)},
                 argv=result.argv,
@@ -472,6 +805,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"mi {__version__}")
     p.add_argument("-C", "--project", help="project root (default: search upward for mi.toml)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--member", metavar="NAME", nargs="?", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("status", help="project summary")
@@ -539,6 +873,27 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("status")
     s.set_defaults(func=cmd_promote)
 
+    s = sub.add_parser("workspace", help="list a workspace's projects")
+    s.add_argument("path", nargs="?", help="workspace root (default: search upward)")
+    s.set_defaults(func=cmd_workspace)
+
+    s = sub.add_parser("new", help="scaffold a new project")
+    s.add_argument("name")
+    s.add_argument("path", nargs="?")
+    s.add_argument("--plugin")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(func=cmd_new)
+
+    s = sub.add_parser("plugins", help="list plugins the harness can load")
+    s.add_argument("--path", action="append", help="extra directory of plugins")
+    s.set_defaults(func=cmd_plugins)
+
+    s = sub.add_parser("serve", help="serve the read-only web UI")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8099)
+    s.add_argument("--verbose", action="store_true")
+    s.set_defaults(func=cmd_serve)
+
     s = sub.add_parser("methods", help="list the models/methods present in the records")
     s.set_defaults(func=cmd_methods)
 
@@ -570,7 +925,8 @@ def main(argv: list[str] | None = None) -> int:
     # only defines it on the top-level parser. Hoist it so both orders work.
     if "--json" in argv:
         argv = ["--json"] + [a for a in argv if a != "--json"]
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if hasattr(args, "set"):
         args.set = _parse_set(args.set)
     try:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mi-harness"
-version = "0.2.0"
+version = "0.3.0"
 description = "A small harness for computational research: declared stages, provenance, and a record contract that agents cannot fake."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,6 +25,9 @@ Homepage = "https://github.com/Taikin12/mi-harness"
 
 [tool.setuptools.packages.find]
 include = ["mi*"]
+
+[tool.setuptools.package-data]
+mi = ["web/*", "web/vendor/dads/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

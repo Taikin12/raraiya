@@ -107,7 +107,7 @@ class HERPlugin(Plugin):
                 ]
 
             record = Record(
-                project=ctx.project_root.name,
+                project=ctx.project,
                 record=f"{ctx.stage}/{label}/{surface}/{adsorbate}",
                 stage=ctx.stage,
                 params={

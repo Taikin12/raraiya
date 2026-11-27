@@ -9,7 +9,12 @@ __pycache__/
 examples/*/.mi/
 examples/*/execs/
 examples/*/proposals/
+examples/*/out/
+examples/*/*/.mi/
+examples/*/*/execs/
+examples/*/*/out/
 !examples/*/runs/
+!examples/*/*/runs/
 
 # Node
 node_modules/

@@ -29,7 +29,7 @@ class GenericPlugin(Plugin):
                 continue
             records.append(
                 Record(
-                    project=ctx.project_root.name,
+                    project=ctx.project,
                     record=f"{ctx.stage}/{path.stem}",
                     stage=ctx.stage,
                     params={"source": str(path)},

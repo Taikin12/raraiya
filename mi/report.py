@@ -77,17 +77,20 @@ def group(rows: list[dict], plugin: Plugin) -> list[dict]:
     if not any(plugin.group_key(r.get("params") or {}) for r in rows):
         return rows
 
-    buckets: dict[str, list[dict]] = {}
+    buckets: dict[tuple, list[dict]] = {}
     ungrouped: list[dict] = []
     for row in rows:
         key = plugin.group_key(row.get("params") or {})
         if key is None:
             ungrouped.append(row)
         else:
-            buckets.setdefault(key, []).append(row)
+            # Replicates are only replicates if the *same method* measured them.
+            # Averaging UMA with ORB is averaging two different approximations,
+            # which is not an ensemble — it is a category error.
+            buckets.setdefault((row.get("method") or "", key), []).append(row)
 
     out = list(ungrouped)
-    for key, members in buckets.items():
+    for (method, key), members in buckets.items():
         values = [m["value"] for m in members if m.get("value") is not None]
         if not values:
             continue
@@ -104,7 +107,7 @@ def group(rows: list[dict], plugin: Plugin) -> list[dict]:
         out.append(
             {
                 **best_member,
-                "record": key,
+                "record": f"{key} [{method}]" if method else key,
                 "value": mean,
                 "sd": sd,
                 "n": len(values),
