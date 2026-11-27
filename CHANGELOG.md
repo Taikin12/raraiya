@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.7.0] - Phase 1 / Wave 1 (in progress)
+
+### Execution is now an interface
+
+`runner.run` was a single blocking `subprocess.run`. That is right for a laptop
+and wrong for jobs that outlive the server, work on a remote box, and need a
+watchdog to look at them *while they run*.
+
+`mi/execution.py` introduces four verbs — `start`, `poll`, `tail`, `stop` — with
+two backends:
+
+- `LocalExecution` runs a detached child (`start_new_session=True`) writing to a
+  log file rather than a pipe: a pipe would block the child when nobody reads it,
+  which is exactly the state during a server restart.
+- `DetachedExecution` observes a run only through its pid, its log, and an
+  optional `exit_code.txt`. If the pid is gone and no exit code was written it
+  reports `failed` / `process_vanished_without_exit_code`, per the agreed
+  specification, rather than guessing zero.
+
+`exec.json` gains `status`, `reason`, `pid`, `node`, and `started_at` is written
+at start (not only at the end), so a restarted server can re-attach with
+`runner.reattach`. Files written before this release still load: `exec` is
+accepted in place of `exec_id`, and a missing `status` is inferred from
+`exit_code`.
+
+`runner.start` + `runner.wait` are the new seam; `runner.run` is unchanged in
+behaviour and now literally `start` then `wait`.
+
+Found by running the CLI, not the unit tests: `wait` was missing `import time`.
+A CLI-level test now covers the path a user actually takes.
+
+202 tests.
+
 ## [0.6.0] - 2026-11-27
 
 ### The CLI is now the whole interface

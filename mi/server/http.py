@@ -181,6 +181,71 @@ class App:
                 pass
         return db
 
+    # -------------------------------------------------- overview
+
+    def overview(self, project_name: str = "", root_id: str = "") -> dict:
+        """One call for the home screen: counts, recent items, next steps.
+
+        Assembled server-side on purpose. The home screen is the first thing a
+        new user sees and the last thing that should be slow; five round trips
+        from the browser would make it feel unfinished even when it is not.
+        """
+        project = self.project(project_name, root_id)
+        status = self.status(project_name, root_id)
+        plugin = load_plugin(project.plugin)
+
+        records = metrics = 0
+        recent: list[dict] = []
+        metric_names: list[dict] = []
+        with closing(self.conn(project)) as db:
+            records = db.execute("SELECT COUNT(*) c FROM records WHERE project=?",
+                                 (project.name,)).fetchone()["c"]
+            metrics = db.execute(
+                "SELECT COUNT(DISTINCT m.name) c FROM metrics m JOIN records r ON r.id=m.record_id "
+                "WHERE r.project=?", (project.name,)).fetchone()["c"]
+            metric_names = [
+                {"name": r["name"], "unit": r["unit"], "count": r["c"]}
+                for r in db.execute(
+                    "SELECT m.name, m.unit, COUNT(*) c FROM metrics m "
+                    "JOIN records r ON r.id=m.record_id WHERE r.project=? "
+                    "GROUP BY m.name, m.unit ORDER BY c DESC LIMIT 8", (project.name,))
+            ]
+            for row in db.execute(
+                    "SELECT id, stage, params, collected_at FROM records "
+                    "WHERE project=? ORDER BY collected_at DESC LIMIT 8", (project.name,)):
+                recent.append({
+                    "record": row["id"],
+                    "stage": row["stage"],
+                    "params": json.loads(row["params"] or "{}"),
+                })
+
+        proposals = self.proposals(project_name, root_id)
+        pending = [p for p in proposals if p["status"] == "proposed"]
+        notes = [n.as_dict() for n in notes_mod.discover(project.root)][:5]
+        jobs = [j.as_dict() for j in self.queue.all(20)]
+        running = [j for j in jobs if j["status"] in ("queued", "running")]
+
+        return {
+            "workspace": status["workspace"],
+            "project": project.name,
+            "root": status["root"],
+            "stages": status["stages"],
+            "records": records,
+            "metrics": metrics,
+            "metric_names": metric_names,
+            "recent_records": recent,
+            "notes": notes,
+            "proposals": {
+                "total": len(proposals),
+                "pending": len(pending),
+                "items": pending[:4],
+            },
+            "jobs": {"total": len(jobs), "running": len(running), "items": jobs[:6]},
+            "agent": self.chat_status(),
+            "writable": self.allow_write,
+            "actor": status["actor"],
+        }
+
     # -------------------------------------------------- files
 
     def tree(self, project_name: str = "", path: str = "", root_id: str = "") -> dict:
@@ -562,6 +627,8 @@ def make_handler(app: App):
             root_id = query.get("root", "")
 
             try:
+                if path == "/api/overview":
+                    return self._json(app.overview(project, root_id))
                 if path == "/api/status":
                     return self._json(app.status(project, root_id, self._identity()))
                 if path == "/api/metrics":

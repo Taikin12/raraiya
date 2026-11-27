@@ -167,7 +167,7 @@ function renderTabs() {
 function activate(id) {
   state.active = id;
   renderTabs();
-  for (const name of ["editor", "records", "proposals", "notes", "jobs", "settings"]) {
+  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "settings"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -179,6 +179,7 @@ function activate(id) {
     textarea.value = payload.text;
     textarea.readOnly = !(state.status && state.status.writable);
   }
+  if (id.startsWith("home:")) void loadHome();
   if (id.startsWith("notes:")) void loadNotes();
   if (id.startsWith("records:")) void loadRecords();
   if (id.startsWith("proposals:")) void loadProposals();
@@ -198,6 +199,8 @@ function closeTab(id) {
     state.active = next ? tabId(next) : null;
   }
   if (!state.active) {
+    const home = state.tabs.find((t) => t.kind === "home");
+    if (home) { activate(tabId(home)); return; }
     $("#pane-editor").hidden = false;
     $("#editor-empty").hidden = false;
     $("#editor-text").hidden = true;
@@ -450,6 +453,95 @@ async function loadJobs() {
   $("#jobs").innerHTML = jobs.length ? `<table><thead><tr><th>id</th><th>stage</th><th>状態</th><th>exit</th></tr></thead><tbody>` +
     jobs.map((j) => `<tr><td class="mono">${esc(j.id)}</td><td>${esc(j.stage)}</td><td>${esc(j.status)}</td><td class="num">${j.exit_code ?? "—"}</td></tr>`).join("") +
     `</tbody></table>` : `<div class="empty">ジョブはありません</div>`;
+}
+
+/* ---------------------------------------------------------------- home */
+
+async function loadHome() {
+  let data;
+  try {
+    data = await api(`${API}/overview`);
+  } catch (err) {
+    $("#home-title").textContent = "Cairn";
+    $("#home-sub").textContent = `読み込めません: ${err.message}`;
+    return;
+  }
+
+  $("#home-title").textContent = data.project;
+  const bits = [data.workspace !== data.project ? data.workspace : null,
+                `${data.records} records`, `${data.metrics} metrics`]
+    .filter(Boolean);
+  $("#home-sub").textContent = bits.join(" · ");
+
+  const actor = data.actor || {};
+  const stat = (n, label, hint = "") =>
+    `<div class="home-stat"><div class="n">${esc(n)}</div>
+       <div class="l">${esc(label)}</div>${hint ? `<div class="h">${esc(hint)}</div>` : ""}</div>`;
+
+  $("#home-stats").innerHTML = [
+    stat(data.records, "記録"),
+    stat(data.stages.length, "ステージ", data.stages.join(" · ") || "未定義"),
+    stat(data.proposals.pending, "承認待ちの提案"),
+    stat(data.jobs.running, "実行中ジョブ"),
+    stat(data.agent.connected ? "接続中" : "未接続", "エージェント"),
+    stat(actor.name || "unknown", "操作者", actor.source || ""),
+  ].join("");
+
+  const hasRecords = data.records > 0;
+  const steps = [];
+  if (!hasRecords) {
+    steps.push(["<code>mi ingest &lt;stage&gt;</code> で既存の出力を取り込む",
+                "または <code>mi run &lt;stage&gt;</code> で計算を回す"]);
+  }
+  if (!data.proposals.total) {
+    steps.push(["<code>mi propose --metric …</code> で次の候補を出す",
+                "記録が5件以上あると動きます"]);
+  }
+  if (!data.agent.connected) {
+    steps.push(["<code>mi serve --agent 'pi --mode rpc'</code> で AI を接続",
+                "右のチャット欄から依頼できるようになります"]);
+  }
+  if (data.notes.length === 0) {
+    steps.push(["ノートタブで実験ノートを書く",
+                "<code>{{dG_H}}</code> のように書くと記録の値が入ります"]);
+  }
+  if (!steps.length) {
+    steps.push(["<code>mi propose</code> で次の実験を提案させる", ""]);
+    steps.push(["<code>mi report</code> でノートとスライドを生成", ""]);
+  }
+  $("#home-steps").innerHTML = steps.map(([a, b]) =>
+    `<li><span>${a}</span>${b ? `<span class="dim small">${b}</span>` : ""}</li>`).join("");
+
+  $("#home-recent").innerHTML = data.recent_records.length
+    ? data.recent_records.map((r) => `
+        <li><button class="home-link" data-record="${esc(r.record)}">
+          <span class="mono">${esc(r.record)}</span>
+          <span class="dim small">${esc(r.stage || "")}</span>
+        </button></li>`).join("")
+    : `<li class="dim small">まだ記録がありません</li>`;
+
+  $("#home-metrics").innerHTML = data.metric_names.length
+    ? data.metric_names.map((m) => `
+        <li><button class="home-link" data-metric="${esc(m.name)}">
+          <span>${esc(m.name)}</span>
+          <span class="dim small">${esc(m.unit || "")} · ${m.count}</span>
+        </button></li>`).join("")
+    : `<li class="dim small">指標がありません</li>`;
+
+  const todo = [];
+  if (data.proposals.pending) {
+    todo.push(`<li><button class="home-link" data-goto="proposals">未処理の提案 ${data.proposals.pending} 件</button></li>`);
+  }
+  if (data.jobs.running) {
+    todo.push(`<li><button class="home-link" data-goto="jobs">実行中 ${data.jobs.running} 件</button></li>`);
+  }
+  if (data.notes.length) {
+    todo.push(`<li><button class="home-link" data-goto="notes">ノート ${data.notes.length} 件（最新: ${esc(data.notes[0].title)}）</button></li>`);
+  }
+  if (!data.writable) {
+    todo.push(`<li class="dim small">読み取り専用で起動中（--allow-write で編集可）</li>`);
+  }
+  $("#home-todo").innerHTML = todo.length ? todo.join("") : `<li class="dim small">なし</li>`;
 }
 
 /* ---------------------------------------------------------------- notes */
@@ -982,6 +1074,7 @@ async function refreshChatStatus() {
 /* ---------------------------------------------------------------- wiring */
 
 function initTabsNav() {
+  ensureTab("home", "main", "ホーム");
   ensureTab("records", "main", "記録");
   ensureTab("notes", "main", "ノート");
   ensureTab("proposals", "main", "提案");
@@ -1038,6 +1131,22 @@ async function boot() {
     const fam = b.dataset.family;
     if (state.hidden.has(fam)) state.hidden.delete(fam); else state.hidden.add(fam);
     void loadRecords();
+  });
+
+  $("#pane-home").addEventListener("click", (ev) => {
+    const rec = ev.target.closest("[data-record]");
+    if (rec) { state.selected = rec.dataset.record; activate(ensureTab("records", "main", "記録")); return; }
+    const metric = ev.target.closest("[data-metric]");
+    if (metric) {
+      $("#metric").value = metric.dataset.metric;
+      activate(ensureTab("records", "main", "記録"));
+      return;
+    }
+    const go = ev.target.closest("[data-goto]");
+    if (go) {
+      const kind = go.dataset.goto;
+      activate(ensureTab(kind, "main", kind === "notes" ? "ノート" : kind === "jobs" ? "ジョブ" : "提案"));
+    }
   });
 
   $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));

@@ -38,6 +38,40 @@
   <main class="centre" id="editor">
     <nav class="tabs" id="tabs" role="tablist" aria-label="開いているファイル"></nav>
 
+    <!-- home -->
+    <div class="pane home-pane" id="pane-home" hidden>
+      <div class="home">
+        <header class="home-head">
+          <h1 id="home-title">Cairn</h1>
+          <p id="home-sub" class="dim"></p>
+        </header>
+
+        <div class="home-stats" id="home-stats"></div>
+
+        <div class="home-grid">
+          <section class="home-card" aria-labelledby="h-start">
+            <h2 id="h-start">はじめかた</h2>
+            <ol id="home-steps" class="steps"></ol>
+          </section>
+
+          <section class="home-card" aria-labelledby="h-recent">
+            <h2 id="h-recent">最近の記録</h2>
+            <ul id="home-recent" class="home-list"></ul>
+          </section>
+
+          <section class="home-card" aria-labelledby="h-metrics">
+            <h2 id="h-metrics">指標</h2>
+            <ul id="home-metrics" class="home-list mono"></ul>
+          </section>
+
+          <section class="home-card" aria-labelledby="h-todo">
+            <h2 id="h-todo">保留中</h2>
+            <ul id="home-todo" class="home-list"></ul>
+          </section>
+        </div>
+      </div>
+    </div>
+
     <!-- code editor -->
     <div class="pane editor-pane" id="pane-editor">
       <div class="empty-hint" id="editor-empty">

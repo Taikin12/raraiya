@@ -415,3 +415,38 @@ def test_cli_propose_and_promote(writable_project, capsys):
     rc = cli.main(["-C", root, "--json", "proposals", "--status", "approved"])
     approved = _json.loads(capsys.readouterr().out)
     assert any(p["id"] == pid for p in approved)
+
+
+def test_cli_run_writes_status_into_exec_json(tmp_path):
+    """End-to-end through the CLI: the new fields must appear in exec.json.
+
+    The unit tests exercise Execution directly; this one exercises the path a
+    user takes, which is where an import or wiring mistake shows up (and did:
+    `runner.wait` was missing `import time`).
+    """
+    import json
+    from mi import cli, scaffold
+
+    root = tmp_path / "p"
+    scaffold.create(root, "p")
+    assert cli.main(["-C", str(root), "run", "run"]) == 0
+
+    exec_file = sorted((root / "execs").glob("*/exec.json"))[0]
+    data = json.loads(exec_file.read_text())
+    assert data["status"] == "done"
+    assert data["exit_code"] == 0
+    assert data["node"] == "local"
+    assert data["pid"] > 0
+    assert data["started_at"] and data["finished_at"]
+
+
+def test_cli_run_reports_failure_without_raising(tmp_path, capsys):
+    from mi import cli, scaffold
+
+    root = tmp_path / "p"
+    scaffold.create(root, "p")
+    stage = root / "mi.toml"
+    stage.write_text(stage.read_text().replace(
+        'cmd = "python3 scripts/run.py"', 'cmd = "python3 -c \'import sys; sys.exit(4)\'"'))
+    rc = cli.main(["-C", str(root), "run", "run"])
+    assert rc == 1

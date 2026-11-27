@@ -17,10 +17,15 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .execution import (
+    DONE, FAILED, RUNNING, STOPPED,
+    DetachedExecution, Execution, ExecutionRecord, ExecutionState, LocalExecution,
+)
 from .manifest import Project, Stage, Target
 from .record import digest
 
@@ -55,10 +60,12 @@ class ExecResult:
     log_path: Path
     dir: Path
     skipped: bool = False
+    status: str = DONE
+    reason: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0
+        return self.exit_code == 0 and self.status == DONE
 
 
 def exec_dir(project: Project, exec_id: str) -> Path:
@@ -130,9 +137,87 @@ def fingerprint(project: Project, stage: Stage, params: dict, inputs: list[Path]
     return digest(*material, length=10)
 
 
+def make_execution(kind: str, argv: list[str], cwd: Path, log_path: Path, *,
+                   env: dict[str, str] | None = None) -> Execution:
+    """Choose an execution backend.
+
+    Wave 1 only ships ``local``. Remote backends (ssh) are added behind the same
+    interface, which is why this takes a *kind* rather than constructing
+    LocalExecution directly.
+    """
+    if kind in ("local", "", "docker", "docker-remote"):
+        return LocalExecution(argv, cwd, log_path, env=env)
+    raise ValueError(f"no execution backend for kind {kind!r}")
+
+
+def start(project: Project, stage: Stage, params: dict, *,
+          inputs: list[Path] | None = None, actor: str = "") -> tuple[Execution, ExecutionRecord]:
+    """Begin an execution and return it *unfinished*.
+
+    This is the new seam: `run` is `start` plus waiting. The server uses `start`
+    so it can publish progress while the job is still running.
+    """
+    target = project.targets[stage.target]
+    fp = fingerprint(project, stage, params, inputs or [])
+    exec_id = make_exec_id(stage.name, fp)
+    directory = exec_dir(project, exec_id)
+    argv = build_argv(project, stage, target, params)
+    directory.mkdir(parents=True, exist_ok=True)
+    log_path = directory / "stdout.log"
+
+    env = {**target.env, "MI_EXEC_ID": exec_id, "MI_PROJECT": project.name,
+           "MI_PROJECT_ROOT": str(project.root)}
+    execution = make_execution(target.kind, argv, project.root, log_path, env=env)
+    execution.start()
+
+    record = ExecutionRecord(
+        exec_id=exec_id,
+        project=project.name,
+        stage=stage.name,
+        target=target.name,
+        target_kind=target.kind,
+        node=getattr(execution, "node", "local"),
+        fingerprint=fp,
+        params=params,
+        argv=argv,
+        cwd=str(project.root),
+        status=RUNNING,
+        pid=getattr(execution, "pid", 0),
+        started_at=_now(),
+        git=git_rev(project.root),
+        actor=actor or _default_actor(),
+        log=_rel(log_path, project.root),
+        python=sys.version.split()[0],
+        host=os.uname().nodename,
+    )
+    record.write(directory)
+    return execution, record
+
+
+def wait(execution: Execution, record: ExecutionRecord, directory: Path,
+         *, poll_interval: float = 0.2) -> ExecResult:
+    """Block until an execution finishes, updating its record."""
+    while True:
+        state = execution.poll()
+        if state.finished:
+            break
+        time.sleep(poll_interval)
+    record.status = DONE if state.state == DONE else (
+        STOPPED if state.state == STOPPED else FAILED)
+    record.exit_code = state.exit_code
+    record.reason = state.reason
+    record.finished_at = _now()
+    record.write(directory)
+    return ExecResult(record.exec_id, record.stage, record.target, record.argv,
+                      record.exit_code if record.exit_code is not None else -1,
+                      directory / "stdout.log", directory,
+                      skipped=False, status=record.status, reason=record.reason)
+
+
 def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
         inputs: list[Path] | None = None, skip_existing: bool = True,
         actor: str = "") -> ExecResult:
+    """Run a stage to completion. Unchanged in behaviour from the old blocking call."""
     target = project.targets[stage.target]
     fp = fingerprint(project, stage, params, inputs or [])
     exec_id = make_exec_id(stage.name, fp)
@@ -140,7 +225,8 @@ def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
     argv = build_argv(project, stage, target, params)
 
     if dry_run:
-        return ExecResult(exec_id, stage.name, target.name, argv, 0, directory / "stdout.log", directory, skipped=True)
+        return ExecResult(exec_id, stage.name, target.name, argv, 0, directory / "stdout.log",
+                          directory, skipped=True)
 
     if skip_existing:
         existing = _find_success(project, stage.name, fp)
@@ -148,37 +234,24 @@ def run(project: Project, stage: Stage, params: dict, *, dry_run: bool = False,
             return ExecResult(existing.name, stage.name, target.name, argv, 0,
                               existing / "stdout.log", existing, skipped=True)
 
-    directory.mkdir(parents=True, exist_ok=True)
-    log_path = directory / "stdout.log"
-    started = _now()
-    env = {**os.environ, **target.env, "MI_EXEC_ID": exec_id, "MI_PROJECT": project.name,
-           "MI_PROJECT_ROOT": str(project.root)}
+    execution, record = start(project, stage, params, inputs=inputs, actor=actor)
+    return wait(execution, record, exec_dir(project, record.exec_id))
 
-    with log_path.open("wb") as log:
-        proc = subprocess.run(argv, cwd=project.root, env=env, stdout=log, stderr=subprocess.STDOUT)
-    finished = _now()
 
-    record = {
-        "exec": exec_id,
-        "project": project.name,
-        "stage": stage.name,
-        "target": target.name,
-        "target_kind": target.kind,
-        "fingerprint": fp,
-        "params": params,
-        "argv": argv,
-        "cwd": str(project.root),
-        "exit_code": proc.returncode,
-        "started_at": started,
-        "finished_at": finished,
-        "git": git_rev(project.root),
-        "actor": actor or _default_actor(),
-        "log": str(log_path.relative_to(project.root)),
-        "python": sys.version.split()[0],
-        "host": os.uname().nodename,
-    }
-    (directory / "exec.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
-    return ExecResult(exec_id, stage.name, target.name, argv, proc.returncode, log_path, directory)
+def reattach(project: Project, record: ExecutionRecord) -> tuple[Execution, Path]:
+    """Rebuild an Execution for a run that was started by an earlier process."""
+    directory = exec_dir(project, record.exec_id)
+    log_path = project.root / record.log if record.log else directory / "stdout.log"
+    execution = DetachedExecution(
+        record.pid, log_path, directory / "exit_code.txt", node=record.node or "local")
+    return execution, directory
+
+
+def _rel(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
 
 
 def _find_success(project: Project, stage: str, fp: str) -> Path | None:

@@ -312,3 +312,73 @@ def test_cli_has_no_duplicate_command_functions():
     names = [n.name for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
     duplicates = {n for n in names if names.count(n) > 1}
     assert not duplicates, duplicates
+
+
+def test_overview_assembles_the_home_screen(tmp_path):
+    from mi.server.http import App
+    root = Path(__file__).resolve().parent.parent / "examples" / "her"
+    app = App(roots=[root], allow_write=False)
+    try:
+        data = app.overview()
+        assert data["project"] == "her"
+        assert data["records"] >= 5
+        assert {"dG_H", "dG_OH"} & {m["name"] for m in data["metric_names"]}
+        assert data["stages"], "stages should be listed for the start-here card"
+        assert data["writable"] is False
+        assert data["agent"]["connected"] is False
+        assert isinstance(data["recent_records"], list)
+        assert set(data["proposals"]) >= {"total", "pending", "items"}
+        assert set(data["jobs"]) >= {"total", "running", "items"}
+    finally:
+        app.queue.stop()
+
+
+def test_overview_works_on_an_empty_project(tmp_path):
+    scaffold.create(tmp_path / "fresh", "fresh")
+    from mi.server.http import App
+    app = App(roots=[tmp_path / "fresh"], allow_write=True)
+    try:
+        data = app.overview()
+        assert data["records"] == 0
+        assert data["metric_names"] == []
+        assert data["recent_records"] == []
+        assert data["proposals"]["total"] == 0
+    finally:
+        app.queue.stop()
+
+
+def test_web_ui_has_no_duplicate_ids():
+    """A duplicated id makes querySelector pick the wrong element silently.
+
+    The home screen had <section aria-labelledby="home-recent"> and
+    <ul id="home-recent">; the script then wrote into the section and erased its
+    own heading. It renders as a blank card, with no error anywhere.
+    """
+    import re
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "mi" / "web" / "index.html").read_text()
+    ids = re.findall(r'id="([^"]+)"', html)
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    assert not duplicates, duplicates
+
+
+def test_web_ui_references_only_ids_that_exist():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "mi" / "web"
+    html = (root / "index.html").read_text()
+    js = (root / "app.js").read_text()
+    ids = set(re.findall(r'id="([^"]+)"', html))
+    used = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
+    missing = sorted(used - ids)
+    assert not missing, missing
+
+
+def test_web_ui_labels_point_at_real_elements():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "mi" / "web"
+    html = (root / "index.html").read_text()
+    ids = set(re.findall(r'id="([^"]+)"', html))
+    labelled = set(re.findall(r'aria-labelledby="([^"]+)"', html))
+    assert labelled <= ids, sorted(labelled - ids)
