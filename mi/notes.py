@@ -37,7 +37,11 @@ from pathlib import Path
 from .plugin import Plugin
 from .registry import series
 
-REF = re.compile(r"\{\{\s*(?P<body>[^{}]+?)\s*\}\}")
+#: A metric reference. ``(?!\s*cite:)`` keeps citations out: otherwise an
+#: unresolved citation would be read as a metric named "cite".
+REF = re.compile(r"\{\{\s*(?!cite:)(?P<body>[^{}]+?)\s*\}\}")
+#: stripped out before REF runs, so a citation key is not mistaken for a metric
+CITE = re.compile(r"\{\{\s*cite:(?P<key>[^}]+?)\s*\}\}")
 
 
 class NoteError(RuntimeError):
@@ -136,8 +140,25 @@ def _slug(title: str) -> str:
 
 # ---------------------------------------------------------------- resolution
 
-def resolve(body: str, db, project: str, plugin: Plugin) -> dict:
-    """Fill references from the index and report what could not be resolved."""
+def resolve(body: str, db, project: str, plugin: Plugin,
+            *, cites: dict[str, dict] | None = None) -> dict:
+    """Fill references from the index and report what could not be resolved.
+
+    ``{{cite:KEY}}`` is resolved against the literature cache only; a key that is
+    not in it stays visible. A note must never contain a citation nobody can look
+    up — the same rule as for numbers.
+    """
+    citations = {"resolved": {}, "unresolved": [], "bibliography": []}
+    body = CITE.sub(_citation_label(citations, cites or {}), body)
+    if not REF.search(body):
+        return {
+            "body": body,
+            "unresolved": citations["unresolved"],
+            "citations": citations,
+            "refs": len(citations["resolved"]) + len(citations["unresolved"]),
+        }
+
+
     unresolved: list[str] = []
     cache: dict[str, list[dict]] = {}
 
@@ -198,7 +219,12 @@ def resolve(body: str, db, project: str, plugin: Plugin) -> dict:
         return f"{value} ({label})" if label else value
 
     rendered = REF.sub(render, body)
-    return {"body": rendered, "unresolved": unresolved, "refs": len(REF.findall(body))}
+    return {
+        "body": rendered,
+        "unresolved": unresolved + citations["unresolved"],
+        "citations": citations,
+        "refs": len(REF.findall(body)) + len(CITE.findall(body)),
+    }
 
 
 class _Value:
@@ -206,6 +232,25 @@ class _Value:
 
     def __init__(self, row: dict):
         self.value = row["value"]
+
+
+def _citation_label(citations: dict, cites: dict):
+    """A substitution function that only labels keys the cache actually has."""
+    def render(match: re.Match) -> str:
+        key = match.group("key").strip()
+        data = cites.get(key)
+        if not data:
+            citations["unresolved"].append(key)
+            return match.group(0)
+        citations["resolved"][key] = data
+        authors = data.get("authors") or []
+        who = authors[0].split()[-1] if authors else key
+        label = " ".join(p for p in (who, data.get("year", "")) if p) or key
+        citations["bibliography"].append(
+            f"{label} — {data.get('title', '')}"
+            + (f" doi:{data['doi']}" if data.get("doi") else ""))
+        return label
+    return render
 
 
 def _matches(row: dict, needle: str) -> bool:

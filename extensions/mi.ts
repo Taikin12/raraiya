@@ -393,6 +393,76 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // ---------------------------------------------------------------- new in Wave 3/4
+
+  pi.registerTool({
+    name: "mi_curate",
+    label: "MI curate",
+    description:
+      "Normalise a raw CSV into records: alias the columns, convert units, flag physically impossible values, and write a report. Values outside the plugin's range are dropped from the records but kept in the report.",
+    promptSnippet: "Turn a raw CSV into records with a QC report.",
+    promptGuidelines: [
+      "Use mi_curate for a CSV of measurements instead of editing records by hand; it never drops a value silently.",
+    ],
+    parameters: Type.Object({
+      source: Type.String({ description: "path to the CSV, relative to the project" }),
+      stage: Type.Optional(Type.String({ description: "stage name for the records (default: curated)" })),
+      unit: Type.Optional(Type.Array(Type.String(), { description: "name=unit conversions, e.g. [\"Ea=eV\"]" })),
+      bounds: Type.Optional(Type.Array(Type.String(), { description: "metric=lo,hi physical ranges" })),
+      dry_run: Type.Optional(Type.Boolean()),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const args = ["curate", String(params.source)];
+      if (params.stage) args.push("--stage", String(params.stage));
+      for (const u of params.unit ?? []) args.push("--unit", String(u));
+      for (const b of params.bounds ?? []) args.push("--bounds", String(b));
+      if (params.dry_run) args.push("--dry-run");
+      const out = await mi(pi, args, ctx.cwd);
+      if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
+      const data = parse<Record<string, unknown>>(out, "mi curate");
+      return text(
+        `${data.records} records from ${data.rows_in} rows · ` +
+        `${data.issues} issues · ${data.dropped} dropped\nreport: ${data.report}`,
+        data,
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "mi_cite",
+    label: "MI cite",
+    description:
+      "Resolve {{cite:KEY}} against Zotero. A key that Zotero does not return stays visible in the text; nothing is invented.",
+    promptSnippet: "Resolve citations, or list the local cache.",
+    promptGuidelines: [
+      "Use mi_cite before writing any reference; never type a citation key you have not resolved.",
+    ],
+    parameters: Type.Object({
+      check: Type.Optional(Type.String({ description: "text containing {{cite:KEY}}" })),
+      refresh: Type.Optional(Type.Array(Type.String(), { description: "keys to look up and cache" })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const args = ["cite"];
+      if (params.check) args.push("--check", String(params.check));
+      if (params.refresh?.length) args.push("--refresh", params.refresh.join(","));
+      const out = await mi(pi, args, ctx.cwd);
+      const data = parse<Record<string, unknown>>(out, "mi cite");
+      if (Array.isArray(data)) {
+        const rows = data as Array<Record<string, unknown>>;
+        return text(rows.length ? rows.map((r) => `${r.key}  ${r.title}`).join("\n") : "(cache is empty)",
+                    { rows });
+      }
+      const bibliography = (data.bibliography as string[]) ?? [];
+      const unresolved = (data.unresolved as string[]) ?? [];
+      return text(
+        [String(data.body ?? ""), ...bibliography.map((b) => `  ${b}`),
+         unresolved.length ? `unresolved: ${unresolved.join(", ")}` : ""]
+          .filter(Boolean).join("\n"),
+        data,
+      );
+    },
+  });
+
   // ---------------------------------------------------------------- gate
 
   const COMPUTE_PATTERNS: Array<[RegExp, string]> = [

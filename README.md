@@ -200,6 +200,37 @@ records it produces; `POST /api/notes` → the note's `著者`; proposal promoti
 `approved_by` (the *first* decision is kept, so a later re-approval does not
 erase who rejected it).
 
+## Bringing in data, citations and slides
+
+**Curate a CSV.** Measurements arrive as a spreadsheet, not as `mi.result/1`:
+
+```console
+$ mi curate activity.csv --stage exp --bounds 'dG_H=-1.5,1.5'
+dropped row 5 dG_H*=-8.85: 物理範囲 [-1.5, 1.5] の外
+wrote 4 records (5 rows in, 0 issues, 1 dropped) → runs/exp/curate/report.json
+```
+
+Column names are aliased (`dG_H*`, `dGH`, `delta_G_H`), units are converted
+(`meV`→`eV`, `kJ/mol`→`eV`), and a conversion it does not know is reported rather
+than guessed. A value outside the plugin's physical range is **dropped from the
+records and kept in the report** — the same rule as everywhere else: nothing
+vanishes without a trace.
+
+**Cite something that exists.** `{{cite:ABCD1234}}` resolves against a local
+Zotero cache; a key Zotero does not return is left visible in the text.
+
+```console
+$ mi cite --refresh ABCD1234
+$ mi cite --check 'NiMo binds OH too strongly {{cite:ABCD1234}}'
+```
+
+The rule is enforced in code, not in a prompt: this module can only emit a
+citation that a backend actually gave it.
+
+**A deck that is one file.** `mi report --html deck.html` writes a self-contained
+HTML slide deck: inline CSS, inline SVG chart, no script, no network. It opens
+from a USB stick.
+
 ## The CLI is the whole interface
 
 Everything the web UI does, `mi` does too — the UI is a view over the same API.
@@ -438,6 +469,8 @@ as prose, versioned with the code.
 | `mi files {ls,cat,write}` | browse and edit through the server |
 | `mi chat [MSG...] [--status] [--abort]` | the embedded agent |
 | `mi settings` | the orchestration view |
+| `mi curate <csv>` | normalise a CSV into records |
+| `mi cite [--check|--refresh]` | resolve citations against Zotero |
 | `mi serve [-w PATH ...]` | server: API, queue, events, viewer |
 | `mi status` | stages, record and metric counts |
 | `mi plan <stage...>` | dry run: command, target, cost, approval |
@@ -451,7 +484,7 @@ as prose, versioned with the code.
 | `mi promote <id> <status>` | approve / reject a proposal |
 | `mi records [--metric M]` | list records or a metric series |
 | `mi record <id>` | one record with provenance |
-| `mi report [--metric M]` | generate a note / deck |
+| `mi report [--metric M] [--deck] [--html]` | note / Markdown deck / HTML deck |
 
 All commands accept `--json` for machine-readable output and `-C` to point at a
 project root.

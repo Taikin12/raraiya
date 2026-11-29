@@ -260,3 +260,255 @@ def make_deck(project: Project, plugin: Plugin, exp_name: str, metric: str, rows
             "",
         ]
     return "\n".join(slides)
+
+
+# ---------------------------------------------------------------- html deck
+
+#: The deck is a single file with no external requests: CSS inline, chart drawn
+#: as an inline SVG, citations as text. That is the same constraint the rest of
+#: the workspace follows (the wiki, the slide deck, the viewer) and it means the
+#: file can be emailed or opened from a USB stick and still work.
+HTML_CSS = """
+:root {
+  --fg: #1a1a1a; --dim: #5f6670; --line: #d6d9dd; --bg: #ffffff;
+  --panel: #f5f6f7; --accent: #0031d8; --warn: #c00020;
+  --sans: system-ui, -apple-system, "Noto Sans JP", "Hiragino Sans", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "Noto Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.75 var(--sans); }
+body { scroll-snap-type: y mandatory; overflow-y: scroll; height: 100vh; }
+section {
+  min-height: 100vh; padding: 6vh 8vw; scroll-snap-align: start;
+  display: flex; flex-direction: column; justify-content: center;
+}
+section.title { justify-content: center; }
+h1 { font-size: clamp(22px, 3.2vw, 40px); margin: 0 0 .3em; }
+h2 { font-size: clamp(18px, 2.2vw, 28px); margin: 0 0 .6em;
+  border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+h3 { font-size: 1.05rem; margin: 1.4em 0 .4em; color: var(--dim); }
+p, li { max-width: 62em; }
+table { border-collapse: collapse; margin: .6em 0 1em; font-size: 15px; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 12px; text-align: left; }
+th { color: var(--dim); font-weight: 700; white-space: nowrap; }
+td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.meta { color: var(--dim); font-size: 14px; }
+.kpis { display: flex; flex-wrap: wrap; gap: 12px; margin: 1em 0; }
+.kpi { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
+  background: var(--panel); min-width: 130px; }
+.kpi .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi .l { font-size: 12px; color: var(--dim); }
+figure { margin: 0; }
+figcaption { color: var(--dim); font-size: 14px; margin-top: 6px; }
+svg { max-width: 100%; height: auto; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; }
+svg .grid { stroke: var(--line); }
+svg .axis { stroke: #8b939c; }
+svg .tick { fill: var(--dim); font-size: 12px; font-family: var(--mono); }
+svg .pt { fill: var(--accent); }
+svg .err { stroke: var(--accent); stroke-width: 1.5; opacity: .45; }
+svg .lbl { fill: var(--dim); font-size: 11px; }
+.note { color: var(--dim); font-size: 14px; }
+.refs { font-size: 14px; color: var(--dim); }
+.refs li { margin: .2em 0; }
+.hint { position: fixed; right: 12px; bottom: 10px; color: var(--dim);
+  font-size: 12px; pointer-events: none; }
+@media print { body { overflow: visible; height: auto; }
+  section { min-height: 0; page-break-after: always; }
+  .hint { display: none; } }
+"""
+
+
+def _html_escape(text) -> str:
+    return (str(text if text is not None else "")
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+def _scatter_svg(rows: list[dict], metric: str, unit: str,
+                 width: int = 860, height: int = 380) -> str:
+    """A minimal inline SVG scatter. No JS, no Plotly, no network.
+
+    Duplicating a little of the viewer's chart maths is the price of a
+    self-contained file, and it is paid once: this is drawing, not analysis.
+    """
+    points = [r for r in rows if r.get("value") is not None]
+    if not points:
+        return "<p class=\"note\">プロットできる値がありません。</p>"
+
+    def x_of(row, index):
+        params = row.get("params") or {}
+        frac = params.get("at_frac")
+        if frac:
+            entries = sorted(frac.values(), reverse=True)
+            return round(sum(entries[1:]) * 100, 1) if len(entries) > 1 else 0.0
+        if params.get("T_K") is not None:
+            return float(params["T_K"])
+        return float(index)
+
+    pts = sorted(
+        ((x_of(r, i), r) for i, r in enumerate(points)),
+        key=lambda pair: pair[0],
+    )
+    xs = [p[0] for p in pts]
+    values = [p[1]["value"] for p in pts]
+    lo, hi = min(values), max(values)
+    if hi == lo:
+        lo, hi = lo - 1, hi + 1
+    pad = (hi - lo) * 0.12
+    lo, hi = lo - pad, hi + pad
+    xmin, xmax = min(xs), max(xs)
+    if xmax == xmin:
+        xmax = xmin + 1
+
+    L, R, T, B = 74, 24, 20, 52
+    iw, ih = width - L - R, height - T - B
+
+    def X(x):
+        return L + (x - xmin) / (xmax - xmin) * iw
+
+    def Y(y):
+        return T + ih - (y - lo) / (hi - lo) * ih
+
+    def ticks(a, b, n=5):
+        step = (b - a) / n
+        mag = 10 ** __import__("math").floor(__import__("math").log10(abs(step) or 1))
+        for m in (1, 2, 2.5, 5, 10):
+            if m * mag >= abs(step):
+                step = m * mag
+                break
+        out, v = [], a
+        while v <= b + step * 1e-9:
+            out.append(v)
+            v += step
+        return out
+
+    parts = [f'<svg viewBox="0 0 {width} {height}" role="img" '
+             f'aria-label="{_html_escape(metric)} の分布">']
+    for v in ticks(lo, hi):
+        parts.append(f'<line class="grid" x1="{L}" x2="{width - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/>')
+        parts.append(f'<text class="tick" x="{L - 8}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:.2f}</text>')
+    if lo <= 0 <= hi:
+        parts.append(f'<line class="axis" x1="{L}" x2="{width - R}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke-dasharray="4 3"/>')
+    parts.append(f'<line class="axis" x1="{L}" x2="{width - R}" y1="{T + ih}" y2="{T + ih}"/>')
+    for x, row in pts:
+        sd = row.get("sd")
+        if sd:
+            parts.append(f'<line class="err" x1="{X(x):.1f}" x2="{X(x):.1f}" '
+                         f'y1="{Y(row["value"] - sd):.1f}" y2="{Y(row["value"] + sd):.1f}"/>')
+        parts.append(f'<circle class="pt" cx="{X(x):.1f}" cy="{Y(row["value"]):.1f}" r="4.5">'
+                     f'<title>{_html_escape(row.get("label") or row.get("record"))}: '
+                     f'{fmt(row["value"], unit)}</title></circle>')
+    parts.append(f'<text class="lbl" x="{L + iw / 2}" y="{height - 12}" text-anchor="middle">'
+                 f'添加量 (at%) または 条件</text>')
+    parts.append(f'<text class="lbl" x="18" y="{T + ih / 2}" text-anchor="middle" '
+                 f'transform="rotate(-90 18 {T + ih / 2})">{_html_escape(metric)}'
+                 f'{(" [" + _html_escape(unit) + "]") if unit else ""}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def make_html_deck(project: Project, plugin: Plugin, title: str, metric: str,
+                   rows: list[dict], *, notes: list[str] | None = None,
+                   citations: list[str] | None = None) -> str:
+    """A self-contained HTML deck: one file, no external requests.
+
+    Same numbers as the Markdown deck, rendered for a projector. The Markdown
+    deck stays for reveal.js; this one exists so a report can be a single file
+    that opens on a machine with no network.
+    """
+    rows = group(rows, plugin)
+    st = summarise(rows, plugin, metric)
+    unit = (rows[0].get("unit") if rows else "") or ""
+    label = plugin.better_label(metric)
+    today = date.today().isoformat()
+
+    kpis = [
+        (str(st.get("n", 0)), "条件数"),
+        (fmt(st.get("median"), ""), "中央値"),
+        (fmt(st["best"]["value"], "") if st.get("n") else "—", f"最良（{label}）"),
+        (fmt(st.get("max_sd"), ""), "最大 sd"),
+    ]
+    kpi_html = "".join(
+        f'<div class="kpi"><div class="n">{_html_escape(n)}</div>'
+        f'<div class="l">{_html_escape(l)}</div></div>' for n, l in kpis)
+
+    ranked = sorted(rows, key=lambda r: plugin.rank_key(metric)(_V(r)))[:8]
+    table_rows = "".join(
+        f"<tr><td>{_html_escape(r.get('label') or r['record'])}</td>"
+        f"<td>{_html_escape(composition(r.get('params', {})))}</td>"
+        f'<td class="num">{_html_escape(fmt(r["value"], unit))}'
+        f'{(" ± " + _html_escape(fmt(r.get("sd"), ""))) if r.get("sd") is not None else ""}</td></tr>'
+        for r in ranked)
+
+    best = st["best"] if st.get("n") else None
+    summary = (
+        f'<p><strong>{_html_escape(metric)}</strong>（{_html_escape(label)}）では '
+        f'<strong>{_html_escape(best.get("label") or best["record"])}</strong> = '
+        f'{_html_escape(fmt(best["value"], unit))} が最良。</p>'
+        if best else "<p class=\"note\">記録がありません。</p>"
+    )
+
+    notes_html = ""
+    if notes:
+        items = "".join(f"<li>{_html_escape(n)}</li>" for n in notes)
+        notes_html = f'<section><h2>注記</h2><ul class="note">{items}</ul></section>'
+
+    refs_html = ""
+    if citations:
+        items = "".join(f"<li>{_html_escape(c)}</li>" for c in citations)
+        refs_html = f'<section><h2>参考文献</h2><ul class="refs">{items}</ul></section>'
+
+    return f"""<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{_html_escape(title)}</title>
+<style>{HTML_CSS}</style>
+</head>
+<body>
+<section class="title">
+  <h1>{_html_escape(title)}</h1>
+  <p class="meta">{_html_escape(project.name)} · {_html_escape(today)} ·
+     数値は record から自動生成</p>
+</section>
+
+<section>
+  <h2>概要</h2>
+  <div class="kpis">{kpi_html}</div>
+  {summary}
+</section>
+
+<section>
+  <h2>{_html_escape(metric)} の分布</h2>
+  <figure>
+    {_scatter_svg(rows, metric, unit)}
+    <figcaption>{_html_escape(unit)} · 縦線は標準偏差 · {st.get("n", 0)} 条件</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>上位（{_html_escape(label)}順）</h2>
+  <table>
+    <thead><tr><th>record</th><th>組成</th><th>値</th></tr></thead>
+    <tbody>{table_rows}</tbody>
+  </table>
+</section>
+
+{notes_html}
+{refs_html}
+
+<section>
+  <h2>限界</h2>
+  <ul class="note">
+    <li>数値は計算由来であり、実験による実測ではない。</li>
+    <li>このスライドの数値は record から機械的に生成しており、手入力ではない。</li>
+  </ul>
+</section>
+
+<div class="hint">↑↓ / PageUp・PageDown で移動 · 印刷で PDF</div>
+</body>
+</html>
+"""

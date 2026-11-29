@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.9.0] - Wave 3 and 4
+
+### curate (mi/curate.py, `mi curate`)
+
+A CSV of measurements becomes `mi.result/1` records through a pipeline that is
+boring on purpose: alias the columns, convert units, flag what is impossible,
+write a report next to the records.
+
+- Column aliases (`dG_H*`, `dGH`, `delta_G_H`) and unit conversion
+  (`meV`→`eV`, `kJ/mol`→`eV`, `cm^2/s`→`m^2/s`). An unknown conversion is an
+  issue, not a guess.
+- A value outside the plugin's physical range is dropped from the records **and
+  kept in the report**, with the CSV line number.
+- Excel's U+2212 minus sign is accepted.
+- The report (`mi.curate/1`) is written even when it is clean: "we looked and
+  found nothing" is information.
+
+### literature (mi/literature.py, `mi cite`)
+
+`{{cite:KEY}}` resolves against a local Zotero cache. A key the backend did not
+return stays visible in the text.
+
+The anti-fabrication rule is in code, not in a prompt: the only way a citation
+label is emitted is that a backend returned the item. `refresh_cache` writes the
+cache and writes nothing for a key it could not find, so an offline note cannot
+drift into invented references.
+
+Zotero keys are shape-checked (8 upper-case alphanumerics) before any request.
+
+### HTML deck (`mi report --html`)
+
+A single file: inline CSS, inline SVG chart, no `<script>`, no external
+requests. It opens from a USB stick or an email attachment. The Markdown deck
+stays for reveal.js; this exists for the case where there is no server.
+
+### notifier (mi/server/notify.py)
+
+Three events, not more: `policy.blocked` → 承認待ち, `job.anomaly` → 異常,
+`records.collected` → サイクル完了. Configuration in
+`~/.mi-harness/notifications.json`; no file means no thread and no requests.
+
+- Slack and Discord payload shapes, generic JSON for anything else.
+- Per-(url, kind) throttling, so a flapping job cannot spam.
+- A failing webhook is reported in the result, never raised into the server.
+
+### Fixed
+
+- `mi curate` wrote records under the directory name instead of the manifest's
+  `[project] name`, so `mi records` could not see them.
+- `notes.resolve` crashed on a citation-only note with no index; citations now
+  resolve before any database access.
+- The metric-reference regex matched `{{cite:...}}`, so a citation was looked up
+  as a metric named "cite".
+- CSV column matching was case-sensitive, so `dG_H*` in a real spreadsheet was
+  not recognised.
+
+316 tests.
+
 ## [0.8.1] - Renamed to Raraiya
 
 The product is **Raraiya**. The distribution is `raraiya` (free on PyPI, npm and

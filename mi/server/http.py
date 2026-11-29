@@ -522,7 +522,13 @@ class App:
             return {"error": "stage is required"}
         stage = project.stage(stage_name)  # raises if unknown
         params = payload.get("params") or {}
-        argv = runner_argv(project, stage, params)
+        try:
+            argv = runner_argv(project, stage, params)
+        except PermissionError as exc:
+            # A refusal is exactly the moment a human wants to hear about it.
+            self.bus.publish("policy.blocked", project=project.name,
+                             stage=stage_name, reason=str(exc))
+            raise
         job = self.queue.submit(project.name, stage_name, argv, params,
                                 workspace=self.active_root.id,
                                 actor=actor or self.actor.name)
@@ -543,6 +549,29 @@ class App:
         )
         self.bus.publish("proposal.promoted", id=proposal.id, status=proposal.status)
         return {"id": proposal.id, "status": proposal.status}
+
+
+def _start_notifier(app) -> None:
+    """Follow the bus and forward the three notification kinds.
+
+    Off by default: no ~/.mi-harness/notifications.json means no thread and no
+    requests. A missing file is a working configuration.
+    """
+    import threading
+    from . import notify as notify_mod
+
+    try:
+        notifier = notify_mod.Notifier.from_config()
+    except notify_mod.NotifyError as exc:
+        print(f"notifier disabled: {exc}", file=sys.stderr)
+        return
+    if not notifier.enabled:
+        return
+    thread = threading.Thread(
+        target=notify_mod.listen, args=(app.bus, notifier), name="mi-notify", daemon=True)
+    thread.start()
+    app.notifier_thread = thread
+    print(f"notifier: {len(notifier.targets)} webhook(s)")
 
 
 def _plugin_names() -> list[str]:
@@ -794,6 +823,7 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
         agent = _AgentProxy(agent_command, first)
     app = App(root, roots=roots, workers=workers, allow_write=allow_write,
               token=token, agent=agent)
+    _start_notifier(app)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
     names = ", ".join(r.name for r in app.spaces.all())

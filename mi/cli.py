@@ -25,6 +25,8 @@ from pathlib import Path
 from . import __version__
 from . import client as client_mod
 from . import manifest as manifest_mod
+from . import curate as curate_mod
+from . import literature as lit_mod
 from . import nodes as nodes_mod
 from . import notes as notes_mod
 from . import optimize, policy, proposal as proposal_mod, registry, report, runner, scaffold, workspace as workspace_mod
@@ -443,6 +445,109 @@ def _quiet_load_nodes():
     except nodes_mod.NodeError as exc:
         print(f"{exc}", file=sys.stderr)
         raise SystemExit(1)
+
+
+def cmd_curate(args) -> int:
+    """Normalise a raw CSV into records, with a report of what was flagged."""
+    project = _project(args)
+    source = Path(args.source).expanduser()
+    if not source.is_file():
+        print(f"no such file: {source}", file=sys.stderr)
+        return 1
+
+    plugin = load_plugin(project.plugin)
+    bounds = None
+    if plugin.name == "her":
+        from .plugins.her import BOUNDS
+        bounds = dict(BOUNDS)
+    elif args.bounds:
+        bounds = {}
+        for pair in args.bounds:
+            if "=" not in pair:
+                print(f"--bounds expects metric=lo,hi, got {pair!r}", file=sys.stderr)
+                return 1
+            name, rng = pair.split("=", 1)
+            lo, _, hi = rng.partition(",")
+            bounds[name.strip()] = (float(lo), float(hi))
+
+    targets = {}
+    for pair in args.unit or []:
+        if "=" not in pair:
+            print(f"--unit expects name=unit, got {pair!r}", file=sys.stderr)
+            return 1
+        name, unit = pair.split("=", 1)
+        targets[name.strip()] = unit.strip()
+
+    try:
+        rows, report = curate_mod.curate(source, plugin=plugin,
+                                         unit_targets=targets, bounds=bounds)
+    except curate_mod.CurateError as exc:
+        print(f"{exc}", file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        payload = {"rows": len(rows), "report": report.as_dict()}
+        emit(payload, args.json, lambda p: print(
+            f"{p['rows']} rows curated, "
+            f"{len(p['report']['issues'])} issues, {len(p['report']['dropped'])} dropped"))
+        return 0
+
+    written = curate_mod.write_curated(project.root, rows, report,
+                                       stage=args.stage, project=project.name)
+    db = _db(project)
+    try:
+        registry.collect(project.root, project.result_dir, db)
+    finally:
+        db.close()
+    written["project"] = project.name
+    emit(written, args.json, lambda w: print(
+        f"wrote {w['records']} records ({w['rows_in']} rows in, "
+        f"{w['issues']} issues, {w['dropped']} dropped) → {w['report']}"))
+    for issue in report.dropped[:10]:
+        print(f"  dropped row {issue.row} {issue.column}={issue.value}: {issue.reason}",
+              file=sys.stderr)
+    return 0
+
+
+def cmd_cite(args) -> int:
+    """Check, refresh, or list citations from Zotero."""
+    project = _project(args)
+    workspace = project.root
+    cache = lit_mod.load_cache(workspace)
+
+    if args.check:
+        zotero = lit_mod.Zotero()
+        available = zotero.available()
+        body = args.check
+        resolution = lit_mod.resolve(body, zotero=zotero, cache=cache)
+        payload = {**resolution.as_dict(), "backend_available": available}
+        def pretty(p):
+            print(p["body"])
+            if p["bibliography"]:
+                print("\n文献:")
+                for line in p["bibliography"]:
+                    print(f"  {line}")
+            if p["unresolved"]:
+                print(f"\n未解決: {', '.join(p['unresolved'])}", file=sys.stderr)
+                if not p["backend_available"]:
+                    print("  （Zotero に接続できません: ZOTERO_API_KEY か "
+                          "デスクトップ版を起動してください）", file=sys.stderr)
+        emit(payload, args.json, pretty)
+        return 3 if resolution.unresolved else 0
+
+    if args.refresh:
+        keys = [k.strip() for k in args.refresh.replace(",", " ").split() if k.strip()]
+        result = lit_mod.refresh_cache(keys, workspace=workspace)
+        emit(result, args.json, lambda r: print(
+            "Zotero 未接続" if not r["available"]
+            else f"found {len(r['found'])}, missing {len(r['missing'])}"))
+        return 0 if result["available"] else 1
+
+    items = cache
+    payload = [{"key": k, **v} for k, v in sorted(items.items())]
+    emit(payload, args.json, lambda rows: [print(f"{r['key']}  {r.get('year', ''):<6} {r.get('title', '')[:70]}")
+                                          for r in rows] or print("(cache is empty)"))
+    return 0
 
 
 def cmd_serve(args) -> int:
@@ -933,6 +1038,26 @@ def cmd_report(args) -> int:
         dpath.parent.mkdir(parents=True, exist_ok=True)
         dpath.write_text(deck)
         written.append(str(dpath))
+
+    if args.html:
+        from . import literature as lit_mod
+        cache = lit_mod.load_cache(project.root)
+        citations: list[str] = []
+        if args.note:
+            note = notes_mod.load(project.root, args.note)
+            if note is None:
+                print(f"no such note: {args.note}", file=sys.stderr)
+                return 1
+            resolution = notes_mod.resolve(note.body, db, project.name, plugin, cites=cache)
+            citations = resolution.get("citations", {}).get("bibliography", [])
+        html = report.make_html_deck(
+            project, plugin, args.title or project.name, metric, rows,
+            citations=citations,
+        )
+        hpath = Path(args.html).with_suffix(".html")
+        hpath.parent.mkdir(parents=True, exist_ok=True)
+        hpath.write_text(html)
+        written.append(str(hpath))
     payload = {"project": project.name, "metric": metric, "records": len(rows), "written": written}
     emit(payload, args.json, lambda p: [print(f"wrote {w}") for w in p["written"]])
     return 0
@@ -1070,6 +1195,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--default", metavar="NAME")
     s.set_defaults(func=cmd_nodes)
 
+    s = sub.add_parser("curate", help="normalise a raw CSV into records")
+    s.add_argument("source")
+    s.add_argument("--stage", default="curated")
+    s.add_argument("--unit", action="append", metavar="name=unit", default=[])
+    s.add_argument("--bounds", action="append", metavar="metric=lo,hi", default=[])
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_curate)
+
+    s = sub.add_parser("cite", help="resolve {{cite:KEY}} against Zotero")
+    s.add_argument("--check", metavar="TEXT", help="resolve the text and report")
+    s.add_argument("--refresh", metavar="KEYS", help="look up keys and cache what exists")
+    s.set_defaults(func=cmd_cite)
+
     s = sub.add_parser("serve", help="run the resident server (API + viewer)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8099)
@@ -1104,6 +1242,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--stage")
     s.add_argument("--out")
     s.add_argument("--deck")
+    s.add_argument("--html", help="self-contained HTML slide deck")
+    s.add_argument("--note", help="attach a note's citations to the HTML deck")
     s.set_defaults(func=cmd_report)
 
     return p
