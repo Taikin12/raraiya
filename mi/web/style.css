@@ -521,3 +521,34 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
 }
 
 .card-actions { display: flex; gap: 6px; margin-top: 10px; justify-content: flex-end; }
+
+/* ---------------------------------------------------------------- run */
+
+.run-pane { padding: 16px 20px; }
+.run-section { margin-bottom: 22px; }
+.run-section h2 {
+  font-size: 14px; margin: 0 0 8px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.run-controls {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 10px;
+}
+.run-pane .field input {
+  font: inherit; font-size: 13px; color: var(--fg); padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  background: var(--bg);
+}
+#run-stages, #data-source { min-width: 200px; }
+#run-items { width: 80px; }
+.run-result { margin-top: 8px; }
+.run-result table { margin-bottom: 6px; }
+.run-denied td { color: var(--color-semantic-error-1); }
+.run-default td { font-weight: 700; }
+.run-pre {
+  font: 12px/1.6 var(--font-family-mono); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 0;
+}
+.run-error { color: var(--color-semantic-error-1); margin: 4px 0; }

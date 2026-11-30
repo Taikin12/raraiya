@@ -179,6 +179,43 @@
       <div id="jobs"></div>
     </div>
 
+    <!-- run -->
+    <div class="pane run-pane" id="pane-run" hidden>
+      <section class="run-section" aria-labelledby="run-plan-h">
+        <h2 id="run-plan-h">計画</h2>
+        <div class="run-controls">
+          <label class="field"><span>ステージ</span><input id="run-stages" type="text" placeholder="例: screen, run" /></label>
+          <label class="field"><span>件数</span><input id="run-items" type="number" min="1" value="1" /></label>
+          <button class="btn" type="button" id="run-plan-btn">計画</button>
+          <button class="btn primary" type="button" id="run-submit-btn" disabled>投入</button>
+        </div>
+        <p class="dim small" id="run-submit-hint" hidden>承認が必要です（CLI: mi approve）</p>
+        <div class="run-result" id="run-plan-result" aria-live="polite"></div>
+      </section>
+
+      <section class="run-section" aria-labelledby="run-data-h">
+        <h2 id="run-data-h">データ</h2>
+        <div class="run-controls">
+          <label class="field"><span>CSV パス</span><input id="data-source" type="text" placeholder="例: runs/screen.csv" /></label>
+          <button class="btn" type="button" id="data-ingest-btn">取り込み</button>
+          <button class="btn" type="button" id="data-verify-btn">検証</button>
+          <button class="btn" type="button" id="data-collect-btn">索引を再構築</button>
+        </div>
+        <div class="run-result" id="run-data-result" aria-live="polite"></div>
+      </section>
+
+      <section class="run-section" aria-labelledby="run-nodes-h">
+        <h2 id="run-nodes-h">ノード</h2>
+        <div class="table-wrap">
+          <table id="run-nodes-table">
+            <caption class="dim small">実行ノード一覧</caption>
+            <thead><tr><th>名前</th><th>種別</th><th>ホスト</th><th>作業ディレクトリ</th><th>GPU数</th><th>使用中</th></tr></thead>
+            <tbody aria-live="polite"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
     <!-- monitoring -->
     <div class="pane monitoring-pane" id="pane-monitoring" hidden>
       <div class="ops-head">

@@ -171,7 +171,7 @@ function renderTabs() {
 function activate(id) {
   state.active = id;
   renderTabs();
-  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "settings", "monitoring"]) {
+  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -188,6 +188,7 @@ function activate(id) {
   if (id.startsWith("records:")) void loadRecords();
   if (id.startsWith("proposals:")) void loadProposals();
   if (id.startsWith("jobs:")) void loadJobs();
+  if (id.startsWith("run:")) void loadRun();
   if (id.startsWith("settings:")) void loadSettings();
   if (id.startsWith("monitoring:")) {
     state.monitoring.unseen = 0;
@@ -1177,6 +1178,198 @@ async function refreshChatStatus() {
   }
 }
 
+/* ---------------------------------------------------------------- run */
+
+const runState = { plan: [] };
+
+function fmtMin(n) {
+  if (n == null || Number.isNaN(n)) return "—";
+  return Number(n).toFixed(1);
+}
+
+async function loadRun() {
+  void loadNodes();
+}
+
+async function loadNodes() {
+  const tbody = $("#run-nodes-table tbody");
+  try {
+    const data = await api(`${API}/nodes`);
+    const nodes = data.nodes || [];
+    if (!nodes.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="dim">ノードがありません</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = nodes.map((n) => {
+      const isDefault = n.default || n.name === data.default;
+      const gpuCount = (n.gpus || []).length;
+      const heldCount = (n.held_gpus || []).length;
+      return `<tr${isDefault ? ' class="run-default"' : ""}>
+        <td>${esc(n.name)}${isDefault ? " ★" : ""}</td>
+        <td>${esc(n.kind)}</td>
+        <td>${esc(n.host || "")}</td>
+        <td class="mono">${esc(n.workdir || "")}</td>
+        <td class="num">${gpuCount}</td>
+        <td class="num">${heldCount}</td>
+      </tr>`;
+    }).join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" class="dim">読み込めません: ${esc(err.message)}</td></tr>`;
+  }
+}
+
+async function runPlan() {
+  const stagesRaw = $("#run-stages").value.trim();
+  if (!stagesRaw) { toast("ステージを入力してください"); return; }
+  const stages = stagesRaw.split(/[\s,]+/).filter(Boolean);
+  const items = Math.max(1, parseInt($("#run-items").value, 10) || 1);
+  const btn = $("#run-plan-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ stage: stages, items, params: {} })),
+    });
+    runState.plan = Array.isArray(data) ? data : [];
+    renderPlanResult();
+  } catch (err) {
+    runState.plan = [];
+    $("#run-plan-result").innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    updateSubmitState();
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderPlanResult() {
+  const steps = runState.plan;
+  if (!steps.length) {
+    $("#run-plan-result").innerHTML = `<p class="dim">計画結果がありません</p>`;
+    updateSubmitState();
+    return;
+  }
+  const total = steps.reduce((s, st) => s + (Number(st.estimated_min) || 0), 0);
+  const rows = steps.map((st) => {
+    const denied = !st.allowed;
+    return `<tr class="${denied ? "run-denied" : ""}">
+      <td>${esc(st.stage)}</td>
+      <td>${esc(st.target || "")}</td>
+      <td class="num">${fmtMin(st.estimated_min)}</td>
+      <td>${denied ? "不可" : "可"}</td>
+      <td>${esc(st.reason || "")}</td>
+    </tr>`;
+  }).join("");
+  $("#run-plan-result").innerHTML =
+    `<table><thead><tr><th>ステージ</th><th>実行先</th><th>推定分</th><th>可否</th><th>理由</th></tr></thead>` +
+    `<tbody>${rows}</tbody></table>` +
+    `<p class="dim small">合計: ${fmtMin(total)} 分</p>`;
+  updateSubmitState();
+}
+
+function updateSubmitState() {
+  const first = runState.plan[0];
+  const btn = $("#run-submit-btn");
+  const hint = $("#run-submit-hint");
+  if (!first) {
+    btn.disabled = true;
+    hint.hidden = true;
+    return;
+  }
+  const needsApproval = Boolean(first.needs_approval);
+  const blocked = needsApproval || !first.allowed;
+  btn.disabled = blocked;
+  hint.hidden = !needsApproval;
+}
+
+async function runSubmit() {
+  const stagesRaw = $("#run-stages").value.trim();
+  const stages = stagesRaw ? stagesRaw.split(/[\s,]+/).filter(Boolean) : [];
+  const firstStage = stages[0] || (runState.plan[0] && runState.plan[0].stage);
+  if (!firstStage) { toast("ステージを入力してください"); return; }
+  const btn = $("#run-submit-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ stage: firstStage, params: {} })),
+    });
+    toast(`ジョブ ${data.id || ""} を投入しました`);
+    activate(ensureTab("jobs", "main", "ジョブ"));
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    updateSubmitState();
+  }
+}
+
+async function dataIngest() {
+  const source = $("#data-source").value.trim();
+  if (!source) { toast("CSV パスを入力してください"); return; }
+  const btn = $("#data-ingest-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/curate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ source })),
+    });
+    const lines = [
+      `rows_in: ${data.rows_in ?? "—"}`,
+      `rows_out: ${data.rows_out ?? "—"}`,
+      `issues: ${data.issues ?? "—"}`,
+      `dropped: ${data.dropped ?? "—"}`,
+      `records: ${data.records ?? "—"}`,
+    ];
+    if (data.report) lines.push(`report: ${data.report}`);
+    $("#run-data-result").innerHTML = `<pre class="run-pre">${esc(lines.join("\n"))}</pre>`;
+  } catch (err) {
+    $("#run-data-result").innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function dataVerify() {
+  const btn = $("#data-verify-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/verify`);
+    const checked = data.checked ?? 0;
+    const errors = data.errors || [];
+    const warnings = data.warnings || [];
+    const head = `checked: ${checked} / errors: ${errors.length} / warnings: ${warnings.length}`;
+    const shown = warnings.slice(0, 10);
+    const warnText = shown.length ? `\n\n警告:\n${shown.join("\n")}` : "";
+    $("#run-data-result").innerHTML = `<pre class="run-pre">${esc(head + warnText)}</pre>`;
+  } catch (err) {
+    $("#run-data-result").innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function dataCollect() {
+  const btn = $("#data-collect-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/collect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({})),
+    });
+    toast(`記録 ${data.records ?? 0} 件（新規 ${data.new ?? 0}）`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------------------------------------------------------------- wiring */
 
 function initTabsNav() {
@@ -1185,6 +1378,7 @@ function initTabsNav() {
   ensureTab("notes", "main", "ノート");
   ensureTab("proposals", "main", "提案");
   ensureTab("jobs", "main", "ジョブ");
+  ensureTab("run", "main", "実行");
   ensureTab("monitoring", "main", "監視");
   ensureTab("settings", "main", "設定");
   activate(tabId(state.tabs[0]));
@@ -1261,6 +1455,15 @@ async function boot() {
     const b = ev.target.closest("[data-promote]");
     if (!b) return;
     void promoteProposal(b.dataset.promote, b.dataset.status);
+  });
+
+  $("#pane-run").addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (t.closest("#run-plan-btn")) void runPlan();
+    else if (t.closest("#run-submit-btn")) void runSubmit();
+    else if (t.closest("#data-ingest-btn")) void dataIngest();
+    else if (t.closest("#data-verify-btn")) void dataVerify();
+    else if (t.closest("#data-collect-btn")) void dataCollect();
   });
 
   $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));
