@@ -128,6 +128,8 @@ members = ["HER", "hydrogenEmbrittlement", "plating"]
 ```
 
 ```console
+$ mi workspace init ~/MI --name materials        # members found from mi.toml
+$ mi workspace add plating ~/MI                  # or add one by hand
 $ mi workspace
 materials  (/home/naoko/MI)
   ok    HER                 plugin=her        stages=screen, dft
@@ -485,7 +487,9 @@ as prose, versioned with the code.
 
 | command | purpose |
 | --- | --- |
-| `mi workspace` | list the workspace's projects |
+| `mi workspace [LIST]` | list the workspace's projects |
+| `mi workspace init DIR --name N` | write `mi.workspace.toml` (members auto-detected) |
+| `mi workspace add NAME DIR` / `remove` | edit the member list |
 | `mi new <name>` | scaffold a project that runs |
 | `mi plugins` | list available plugins |
 | `mi jobs [--submit S] [--watch ID] [--cancel ID]` | server jobs |

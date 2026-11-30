@@ -382,3 +382,68 @@ def test_web_ui_labels_point_at_real_elements():
     ids = set(re.findall(r'id="([^"]+)"', html))
     labelled = set(re.findall(r'aria-labelledby="([^"]+)"', html))
     assert labelled <= ids, sorted(labelled - ids)
+
+
+# ------------------------------------------------------------ `mi workspace`
+
+def _cli(argv):
+    """Run the CLI in-process so a failing command is a return code, not a fork."""
+    from mi import cli
+    return cli.main(argv)
+
+
+def test_workspace_cli_init_writes_file_and_autodetects_members(tmp_path):
+    for name in ("alpha", "beta"):
+        scaffold.create(tmp_path / name, name)
+    assert _cli(["workspace", "init", str(tmp_path), "--name", "lab"]) == 0
+    ws = workspace.load(tmp_path)
+    assert ws.name == "lab"
+    # members were discovered from the mi.toml files present, not hand-listed
+    assert [m.path.name for m in ws.members] == ["alpha", "beta"]
+
+
+def test_workspace_cli_init_refuses_to_clobber_without_force(tmp_path, capsys):
+    scaffold.create(tmp_path / "alpha", "alpha")
+    assert _cli(["workspace", "init", str(tmp_path), "--name", "one"]) == 0
+    assert _cli(["workspace", "init", str(tmp_path), "--name", "two"]) == 1
+    assert workspace.load(tmp_path).name == "one"
+    assert _cli(["workspace", "init", str(tmp_path), "--name", "two", "--force"]) == 0
+    assert workspace.load(tmp_path).name == "two"
+
+
+def test_workspace_cli_init_without_name_is_a_usage_error(tmp_path):
+    assert _cli(["workspace", "init", str(tmp_path)]) == 2
+
+
+def test_workspace_cli_add_and_remove(tmp_path):
+    for name in ("alpha", "beta"):
+        scaffold.create(tmp_path / name, name)
+    workspace.write(tmp_path, "lab", ["alpha"])
+    assert _cli(["workspace", "add", "beta", str(tmp_path)]) == 0
+    assert [m.path.name for m in workspace.load(tmp_path).members] == ["alpha", "beta"]
+    assert _cli(["workspace", "remove", "beta", str(tmp_path)]) == 0
+    assert [m.path.name for m in workspace.load(tmp_path).members] == ["alpha"]
+
+
+def test_workspace_cli_add_rejects_a_project_that_does_not_exist(tmp_path):
+    scaffold.create(tmp_path / "alpha", "alpha")
+    workspace.write(tmp_path, "lab", ["alpha"])
+    assert _cli(["workspace", "add", "ghost", str(tmp_path)]) == 1
+    assert [m.path.name for m in workspace.load(tmp_path).members] == ["alpha"]
+
+
+def test_workspace_cli_add_does_not_confuse_two_projects_with_one_name(tmp_path):
+    """Two directories may both declare project name "same"; the second is refused."""
+    scaffold.create(tmp_path / "one", "same")
+    scaffold.create(tmp_path / "two", "same")
+    workspace.write(tmp_path, "lab", ["one"])
+    assert _cli(["workspace", "add", "two", str(tmp_path)]) == 1
+    assert _cli(["workspace", "add", "one", str(tmp_path)]) == 1  # already a member
+
+
+def test_workspace_cli_keeps_the_legacy_bare_path_usage(tmp_path, capsys):
+    """`mi workspace <dir>` predates the sub-actions and must still list."""
+    scaffold.create(tmp_path / "alpha", "alpha")
+    workspace.write(tmp_path, "lab", ["alpha"])
+    assert _cli(["workspace", str(tmp_path)]) == 0
+    assert "lab" in capsys.readouterr().out

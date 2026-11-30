@@ -79,12 +79,84 @@ def emit(obj, as_json: bool, pretty_fn=None) -> None:
 
 # ---------------------------------------------------------------- commands
 
-def cmd_workspace(args) -> int:
+def _workspace_root(args) -> Path:
+    """`--path` wins, else the single positional (list/init), else here."""
+    if args.path:
+        return Path(args.path).expanduser().resolve()
+    rest = args.rest or []
+    if len(rest) > 1:
+        raise manifest_mod.ManifestError("too many arguments")
+    return Path(rest[0] if rest else ".").expanduser().resolve()
+
+
+def _workspace_init(args) -> int:
     try:
-        ws = workspace_mod.load(args.path)
+        root = _workspace_root(args)
+    except manifest_mod.ManifestError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if not args.name:
+        print("workspace init needs --name", file=sys.stderr)
+        return 2
+    existing = root / workspace_mod.WORKSPACE_FILE
+    if existing.is_file() and not args.force:
+        print(f"{existing} already exists (use --force to rewrite)", file=sys.stderr)
+        return 1
+    members = list(args.members)
+    if not members:
+        members = sorted(
+            p.name for p in root.iterdir()
+            if p.is_dir() and (p / "mi.toml").is_file()
+        ) if root.is_dir() else []
+    workspace_mod.write(root, args.name, members)
+    emit({"workspace": args.name, "root": str(root), "members": members}, args.json,
+         lambda d: print(f"wrote {Path(d['root'])/workspace_mod.WORKSPACE_FILE} "
+                         f"({len(d['members'])} members: {', '.join(d['members']) or 'none'})"))
+    return 0
+
+
+def _workspace_member(args) -> int:
+    rest = args.rest or []
+    if not rest:
+        print(f"workspace {args.action} needs a project name", file=sys.stderr)
+        return 2
+    name = rest[0]
+    try:
+        root = Path(rest[1] if len(rest) > 1 else (args.path or ".")).expanduser().resolve()
+    except (IndexError, TypeError):
+        root = Path(".").resolve()
+    try:
+        if args.action == "add":
+            path = workspace_mod.add_member(root, name)
+        else:
+            path = workspace_mod.remove_member(root, name)
+    except manifest_mod.ManifestError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    ws = workspace_mod.load(root)
+    emit({"workspace": ws.name, "members": [m.path.name for m in ws.members]}, args.json,
+         lambda d: print(f"{d['workspace']}: {', '.join(d['members'])}"))
+    return 0
+
+
+_WORKSPACE_ACTIONS = ("list", "init", "add", "remove")
+
+
+def cmd_workspace(args) -> int:
+    # `mi workspace <path>` predates the sub-actions and must keep working, so a
+    # first positional that is not an action is read as the root.
+    if args.action not in _WORKSPACE_ACTIONS:
+        args.rest = [args.action, *(args.rest or [])]
+        args.action = "list"
+    if args.action == "init":
+        return _workspace_init(args)
+    if args.action in ("add", "remove"):
+        return _workspace_member(args)
+    try:
+        ws = workspace_mod.load(_workspace_root(args))
     except manifest_mod.ManifestError as exc:
         print(f"{exc}", file=sys.stderr)
-        print("create one with: mi workspace init --name materials --members HER plating", file=sys.stderr)
+        print("create one with: mi workspace init <dir> --name materials --members HER plating", file=sys.stderr)
         return 1
     payload = {
         "workspace": ws.name,
@@ -1144,8 +1216,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("status")
     s.set_defaults(func=cmd_promote)
 
-    s = sub.add_parser("workspace", help="list a workspace's projects")
-    s.add_argument("path", nargs="?", help="workspace root (default: search upward)")
+    s = sub.add_parser("workspace", help="list or edit a workspace's projects")
+    # `mi workspace [list|init] [ROOT]` and `mi workspace add|remove NAME [ROOT]`.
+    # The root is optional, so argparse cannot tell a bare ROOT from a bare NAME;
+    # keeping them separate (positional root for list/init, --path for add/remove)
+    # is less surprising than making the caller quote a dot to disambiguate.
+    s.add_argument("action", nargs="?", default="list")
+    s.add_argument("rest", nargs="*", help="[ROOT] for list/init, [NAME] for add/remove")
+    s.add_argument("--path", help="workspace root (default: search upward / here)")
+    s.add_argument("--name", help="workspace name (init)")
+    s.add_argument("--members", nargs="+", default=[], help="members (init)")
+    s.add_argument("--force", action="store_true", help="overwrite an existing workspace file")
     s.set_defaults(func=cmd_workspace)
 
     s = sub.add_parser("new", help="scaffold a new project")
