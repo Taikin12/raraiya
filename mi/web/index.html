@@ -36,6 +36,11 @@
 
   <!-- --------------------------------------------------------- centre -->
   <main class="centre" id="editor">
+    <div class="mobile-bar" id="mobile-bar">
+      <button type="button" class="mb-btn" id="mb-menu" aria-label="メニュー" aria-expanded="false" aria-controls="sidebar">☰</button>
+      <span class="mb-title" id="mb-title"></span>
+      <button type="button" class="mb-btn" id="mb-settings" aria-label="設定">⚙</button>
+    </div>
     <nav class="tabs" id="tabs" role="tablist" aria-label="開いているファイル"></nav>
 
     <!-- home -->
@@ -268,6 +273,7 @@
   </main>
 
   <!-- ---------------------------------------------------------- right -->
+  <div class="scrim" id="scrim" hidden></div>
   <aside class="chat" id="chat" aria-label="AI アシスタント">
     <div class="chat-head">
       <span>アシスタント</span>

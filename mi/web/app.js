@@ -38,6 +38,59 @@ function toast(msg) {
   toast._t = setTimeout(() => el.classList.remove("show"), 2400);
 }
 
+/* --------------------------------------------------------------- drawer */
+
+const FOCUSABLE = 'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+function drawerOpen() { return document.body.classList.contains("drawer-open"); }
+
+function openDrawer() {
+  if (drawerOpen()) return;
+  const sidebar = $("#sidebar");
+  const scrim = $("#scrim");
+  const btn = $("#mb-menu");
+  document.body.classList.add("drawer-open");
+  sidebar.classList.add("is-open");
+  sidebar.removeAttribute("aria-hidden");
+  scrim.hidden = false;
+  if (btn) btn.setAttribute("aria-expanded", "true");
+  const first = sidebar.querySelector(FOCUSABLE);
+  if (first) first.focus();
+}
+
+function closeDrawer() {
+  if (!drawerOpen()) return;
+  const sidebar = $("#sidebar");
+  const scrim = $("#scrim");
+  const btn = $("#mb-menu");
+  document.body.classList.remove("drawer-open");
+  sidebar.classList.remove("is-open");
+  sidebar.setAttribute("aria-hidden", "true");
+  scrim.hidden = true;
+  if (btn) {
+    btn.setAttribute("aria-expanded", "false");
+    btn.focus();
+  }
+}
+
+function toggleDrawer() { drawerOpen() ? closeDrawer() : openDrawer(); }
+
+function trapTabInDrawer(ev) {
+  if (!drawerOpen() || ev.key !== "Tab") return;
+  const sidebar = $("#sidebar");
+  const nodes = Array.from(sidebar.querySelectorAll(FOCUSABLE)).filter((n) => !n.hidden && n.offsetParent !== null);
+  if (!nodes.length) return;
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  if (ev.shiftKey && document.activeElement === first) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && document.activeElement === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
 function withProject(path) {
   const params = new URLSearchParams();
   if (state.project) params.set("project", state.project);
@@ -83,6 +136,8 @@ async function loadProject(name) {
   state.root = status.workspaces?.active || state.root;
   $("#ws-name").textContent = status.workspace || "";
   $("#ws-name").title = status.root || "";
+  const mbTitle = $("#mb-title");
+  if (mbTitle) { mbTitle.textContent = status.workspace || ""; mbTitle.title = status.root || ""; }
 
   const picker = $("#project");
   if (state.members.length > 1) {
@@ -1618,7 +1673,38 @@ async function boot() {
   document.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "s") { ev.preventDefault(); void saveActive(); }
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "p") { ev.preventDefault(); openFilePrompt(); }
+    if (ev.key === "Escape" && drawerOpen()) { ev.preventDefault(); closeDrawer(); }
+    trapTabInDrawer(ev);
   });
+
+  /* ---- mobile drawer wiring ---- */
+  const mbMenu = $("#mb-menu");
+  if (mbMenu) mbMenu.addEventListener("click", () => toggleDrawer());
+  const scrim = $("#scrim");
+  if (scrim) scrim.addEventListener("click", () => closeDrawer());
+  const mbSettings = $("#mb-settings");
+  if (mbSettings) mbSettings.addEventListener("click", () => {
+    closeDrawer();
+    activate(ensureTab("settings", "main", "設定"));
+  });
+
+  /* Close drawer when a file row or the project select is used */
+  $("#tree").addEventListener("click", (ev) => {
+    if (ev.target.closest(".row") && window.matchMedia("(max-width: 720px)").matches) closeDrawer();
+  }, true);
+  $("#project").addEventListener("change", () => {
+    if (window.matchMedia("(max-width: 720px)").matches) closeDrawer();
+  });
+
+  /* Close drawer if viewport grows past mobile breakpoint */
+  window.matchMedia("(max-width: 720px)").addEventListener("change", (mq) => {
+    if (!mq.matches && drawerOpen()) closeDrawer();
+  });
+
+  /* Set initial aria-hidden on sidebar (mobile) */
+  if (window.matchMedia("(max-width: 720px)").matches) {
+    $("#sidebar").setAttribute("aria-hidden", "true");
+  }
 
   $("#metric").onchange = () => { state.selected = null; void loadRecords(); };
   $("#method").onchange = () => { state.selected = null; void loadRecords(); };

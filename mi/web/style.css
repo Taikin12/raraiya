@@ -84,14 +84,18 @@ body {
 }
 .tabs {
   display: flex; align-items: stretch; gap: 0; overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   background: var(--panel); border-bottom: 1px solid var(--line);
   min-height: var(--top-h);
 }
+.tabs::-webkit-scrollbar { display: none; }
 .tab {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 0 12px; border: 0; border-right: 1px solid var(--line);
   background: none; font: inherit; color: var(--dim); cursor: pointer;
   white-space: nowrap; min-height: var(--top-h);
+  flex: 0 0 auto;
 }
 .tab:hover { background: var(--accent-soft); }
 .tab.active { background: var(--bg); color: var(--fg); font-weight: 700; box-shadow: inset 0 -2px 0 var(--accent); }
@@ -228,9 +232,131 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   .workbench { grid-template-columns: var(--side-w) minmax(0, 1fr); }
   .chat { display: none; }
 }
+
+/* -------------------------------------------------------------- mobile bar */
+
+.mobile-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  min-height: 44px;
+}
+.mb-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 40px; min-height: 40px;
+  border: 0; background: none; cursor: pointer;
+  color: var(--fg); font-size: 20px; line-height: 1;
+  border-radius: var(--border-radius-8);
+}
+.mb-btn:hover { background: var(--accent-soft); }
+.mb-title {
+  flex: 1; min-width: 0;
+  font-size: 14px; font-weight: 700; color: var(--fg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* --------------------------------------------------------------- scrim */
+
+.scrim { display: none; }
+
+/* --------------------------------------------------------- <= 720px layout */
+
+/* Declared outside the query on purpose. `transform` / `transition` set only
+   inside a media query stay applied when the viewport grows back, so a drawer
+   left open animates toward translateX(-100%) of the *desktop* sidebar width
+   and freezes the sidebar off-screen. Resetting here keeps the desktop layout
+   as it was: static, untransformed, no transition. */
+@media (min-width: 721px) {
+  .sidebar { position: static; transform: none; transition: none; }
+}
+
 @media (max-width: 720px) {
   .workbench { grid-template-columns: 1fr; }
-  .sidebar { display: none; }
+
+  /* off-canvas drawer */
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(86vw, 320px);
+    height: 100dvh;
+    z-index: 60;
+    transform: translateX(-100%);
+    transition: transform .18s ease;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sidebar.is-open { transform: none; }
+
+  /* scrim overlay */
+  .scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / .45);
+    z-index: 55;
+  }
+  body.drawer-open .scrim { display: block; }
+  body.drawer-open { overflow: hidden; }
+
+  /* mobile bar visible */
+  .mobile-bar {
+    display: flex;
+    padding-top: calc(6px + env(safe-area-inset-top));
+  }
+
+  /* pane padding */
+  .records-pane, .proposals-pane, .jobs-pane, .settings-pane,
+  .monitoring-pane, .run-pane { padding: 12px; }
+  .home { padding: 18px 12px 32px; }
+
+  /* home grid single column */
+  .home-grid { grid-template-columns: 1fr; }
+  .home-stats { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+
+  /* notes layout stacks */
+  .notes-layout { grid-template-columns: 1fr; }
+  .note-list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 35vh; }
+
+  /* tables scroll */
+  .run-result table, #jobs > table { display: block; overflow-x: auto; }
+
+  /* job log */
+  .job-log { max-height: 45vh; }
+
+  /* controls wrap tighter */
+  .controls, .run-controls, .proposals-toolbar { gap: 8px; }
+  #run-stages, #data-source { min-width: 0; width: 100%; }
+
+  /* settings head stacks */
+  .settings-head { flex-wrap: wrap; gap: 8px; }
+  .seg { margin-left: 0; }
+}
+
+/* A frozen compositor (background tab, minimised window, reduced motion) must
+   still leave the drawer in a sane place: with no transition, `.is-open` is the
+   only thing that decides, so an interrupted animation cannot strand it. */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar { transition: none !important; }
+}
+@media (max-width: 720px) {
+  .sidebar.is-open { transform: none; }
+}
+
+/* -------------------------------------------------- touch / coarse pointer */
+
+@media (pointer: coarse) {
+  .tab { min-height: 40px; }
+  .tab .x {
+    min-width: 32px; min-height: 32px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 6px;
+  }
+  .mb-btn { min-width: 44px; min-height: 44px; }
 }
 
 /* ---------------------------------------------------------------- notes */
