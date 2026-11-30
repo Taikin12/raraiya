@@ -139,7 +139,8 @@ def fingerprint(project: Project, stage: Stage, params: dict, inputs: list[Path]
 
 def make_execution(kind: str, argv: list[str], cwd: Path, log_path: Path, *,
                    env: dict[str, str] | None = None, node_name: str = "",
-                   exec_id: str = "") -> Execution:
+                   exec_id: str = "",
+                   exit_code_path: Path | None = None) -> Execution:
     """Choose an execution backend.
 
     ``kind`` comes from the manifest target; ``node_name`` names an entry in
@@ -152,9 +153,9 @@ def make_execution(kind: str, argv: list[str], cwd: Path, log_path: Path, *,
         if node.is_remote:
             from .remote import SshExecution
             return SshExecution(node, argv, cwd, exec_id, env=env)
-        return LocalExecution(argv, cwd, log_path, env=env)
+        return LocalExecution(argv, cwd, log_path, env=env, exit_code_path=exit_code_path)
     if kind in ("local", "", "docker", "docker-remote"):
-        return LocalExecution(argv, cwd, log_path, env=env)
+        return LocalExecution(argv, cwd, log_path, env=env, exit_code_path=exit_code_path)
     if kind == "ssh":
         # An ssh target without a registered node is not runnable: there is no
         # address to connect to. Fail loudly rather than silently running here.
@@ -215,7 +216,8 @@ def start(project: Project, stage: Stage, params: dict, *,
 
     try:
         execution = make_execution(target.kind, argv, project.root, log_path,
-                                   env=env, node_name=node_name, exec_id=exec_id)
+                                   env=env, node_name=node_name, exec_id=exec_id,
+                                   exit_code_path=directory / "exit_code.txt")
         execution.start()
     except Exception as exc:  # noqa: BLE001 - a failed launch is a failed run
         _release_gpu(allocator, node, gpu_index)

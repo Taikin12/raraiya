@@ -551,6 +551,24 @@ class App:
         return {"id": proposal.id, "status": proposal.status}
 
 
+def _start_recovery(app) -> None:
+    """Adopt runs that outlived a previous server process.
+
+    Only the active root: a workspace of many projects should not spawn a
+    watcher thread per member for runs nobody is looking at. Switching roots
+    re-reads the exec directories anyway, so nothing is lost.
+    """
+    from . import recovery as recovery_mod
+
+    try:
+        project = app.project()
+    except Exception:  # noqa: BLE001 - recovery is best effort
+        return
+    watch = recovery_mod.Watch(project, app.bus)
+    watch.start()
+    app.recovery = watch
+
+
 def _start_notifier(app) -> None:
     """Follow the bus and forward the three notification kinds.
 
@@ -824,6 +842,7 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
     app = App(root, roots=roots, workers=workers, allow_write=allow_write,
               token=token, agent=agent)
     _start_notifier(app)
+    _start_recovery(app)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     mode = "read/write" if allow_write else "read-only"
     names = ", ".join(r.name for r in app.spaces.all())
@@ -837,6 +856,8 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
         print("\nstopped")
     finally:
         app.queue.stop()
+        if getattr(app, "recovery", None) is not None:
+            app.recovery.stop()
         if getattr(app, "agent", None) is not None:
             try:
                 app.agent.close()

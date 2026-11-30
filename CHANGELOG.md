@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.9.1] - Recovery after a restart
+
+A job started with `start_new_session` survives the daemon, but the daemon did not
+survive its own memory: the queue is in-process, so after a restart the running
+job was missing from the list, its result was never collected, and re-submitting
+the stage would run it twice.
+
+`mi/server/recovery.py` reconciles at startup and then watches:
+
+- `execs/*/exec.json` with `status: running` are the orphans;
+- an `exit_code.txt` wins over "is the pid alive" — it is written by the child
+  just before it goes away;
+- a live pid is adopted **only if** `started_after` says the process began after
+  the run was recorded. A pid is reused by the OS, so `kill -0` succeeding proves
+  only that *something* has that number;
+- anything else is marked `failed` with the reason (`process_vanished_without_exit_code`,
+  or `pid was reused by another process`), never silently dropped;
+- a finished orphan is collected through the same plugin splitter as a live run.
+
+Adopted runs are watched by their own thread, not the job queue: they are already
+in flight, and queueing them would be the double-run this prevents.
+
+### Fixed (found by restarting a real server mid-run)
+
+- The local backend never wrote `exit_code.txt`, so recovery declared completed
+  runs "vanished". The SSH backend always wrote one; the asymmetry was invisible
+  until a restart was actually tested.
+- The wrapper that writes the exit code reported its own status. It now runs
+  `cmd; code=$?; echo $code > f; exit $code`, so a failing stage is still a
+  failure to the caller.
+
+Verified by killing the server while a 60-second stage ran: the job kept running,
+the restarted server adopted it, and on completion the record was collected and
+served over the API.
+
+334 tests.
+
 ## [0.9.0] - Wave 3 and 4
 
 ### curate (mi/curate.py, `mi curate`)

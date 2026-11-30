@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -85,12 +86,17 @@ class LocalExecution(Execution):
     node = "local"
 
     def __init__(self, argv: list[str], cwd: Path, log_path: Path, *,
-                 env: dict[str, str] | None = None, use_shell: bool = False):
+                 env: dict[str, str] | None = None, use_shell: bool = False,
+                 exit_code_path: Path | None = None):
         self.argv = argv
         self.cwd = cwd
         self.log_path = log_path
         self.env = env or {}
         self.use_shell = use_shell
+        #: Written by a shell wrapper when the child exits. The remote backend
+        #: always does this; doing it locally too is what lets a restarted server
+        #: recover a finished run instead of declaring it vanished.
+        self.exit_code_path = exit_code_path
         self._proc: subprocess.Popen | None = None
         self._offset = 0
         self._state = ExecutionState(RUNNING)
@@ -101,9 +107,22 @@ class LocalExecution(Execution):
     def start(self) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         log = self.log_path.open("wb")
+        argv = self.argv
+        if self.exit_code_path is not None:
+            # A shell wrapper is the only portable way to record the exit status
+            # of an arbitrary command after the process is gone.
+            self.exit_code_path.parent.mkdir(parents=True, exist_ok=True)
+            command = " ".join(shlex.quote(str(a)) for a in self.argv)
+            argv = [
+                "/bin/sh", "-c",
+                # `cmd; code=$?; echo; exit $code` — capture the status, write it,
+            # then return it so the parent sees the real failure too. A bare
+            # `cmd; echo $? > f` would report the wrapper's own success.
+            f"{command}; code=$?; echo $code > {shlex.quote(str(self.exit_code_path))}; exit $code",
+            ]
         try:
             self._proc = subprocess.Popen(
-                self.argv,
+                argv,
                 cwd=self.cwd,
                 env={**os.environ, **self.env},
                 stdin=subprocess.DEVNULL,
@@ -259,6 +278,66 @@ class DetachedExecution(Execution):
                     return
                 time.sleep(0.1)
         self._state = ExecutionState(STOPPED, None, "stop_requested")
+
+
+def process_start_time(pid: int) -> float | None:
+    """When did this pid start, in seconds since the boot? Linux only.
+
+    Needed because a pid is reused. `kill -0` says "something has this number",
+    not "the run we recorded still owns it". Comparing process start times is the
+    only cheap way to tell a live job from a recycled number.
+
+    Returns None where /proc is unavailable (macOS, Windows). Callers must then
+    fall back to a conservative check rather than assume the pid is ours.
+    """
+    if pid <= 0:
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    # Field 22 (starttime) is after the command name, which is parenthesised and
+    # may itself contain spaces; split after the last ')'.
+    try:
+        tail = data[data.rindex(b")") + 1:].split()
+        return float(tail[19]) / os.sysconf("SC_CLK_TCK")
+    except (ValueError, IndexError, OSError):
+        return None
+
+
+def boot_time() -> float | None:
+    """Seconds since boot when the process started working, i.e. wall clock now
+    minus seconds since boot. Used to compare against process start times."""
+    try:
+        with open("/proc/uptime", "rb") as fh:
+            uptime = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    return time.time() - uptime
+
+
+def started_after(pid: int, iso_timestamp: str) -> bool:
+    """Is this process younger than the given ISO time?
+
+    A run recorded at T cannot be a process that existed before T. If the answer
+    is False the pid has been recycled and must not be watched.
+    """
+    from datetime import datetime
+
+    try:
+        recorded = datetime.fromisoformat(iso_timestamp).timestamp()
+    except (TypeError, ValueError):
+        return True   # no usable timestamp: do not block recovery on it
+    return _pid_newer_than(pid, recorded)
+
+
+def _pid_newer_than(pid: int, when: float) -> bool:
+    start = process_start_time(pid)
+    boot = boot_time()
+    if start is None or boot is None:
+        return True   # cannot tell (not Linux): allow it, documented trade-off
+    return boot + start >= when - 2.0   # 2s slack for timestamp rounding
 
 
 def _pid_alive(pid: int) -> bool:

@@ -1,7 +1,7 @@
-# her — dG_H サマリ (2026-11-29)
+# her — dG_H サマリ (2026-11-30)
 
 - プロジェクト: `her`
-- 出典: `/tmp/pytest-of-taikin/pytest-157/test_cli_writes_html0/her/runs`
+- 出典: `/tmp/pytest-of-taikin/pytest-166/test_cli_writes_html0/her/runs`
 - record 数: 5
 
 ## 結果
