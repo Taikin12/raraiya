@@ -328,12 +328,35 @@ what the file API can reach.
 ## Web UI
 
 ```console
-$ mi serve                  # http://127.0.0.1:8099/
-$ mi serve --port 8100      # and from a workspace root, with a project picker
+$ mi serve                  # http://127.0.0.1:8099/  (read-only)
+$ mi serve --allow-write    # also plan, run, approve, ingest, curate
 ```
 
-Read-only by design: records, plots, proposals. Running and approving stay in
-the CLI, so the browser never becomes a second, unaudited way to spend compute.
+Without `--allow-write` the server serves records, plots, proposals and the
+event log and refuses every POST. With it the browser can also do the things the
+CLI does; nothing changes about the audit trail, because the server calls the
+same functions and writes the same approvals and records. Two rules still hold:
+a heavy stage needs a human approval (the 実行 pane has the button, and the
+approval is the same fingerprinted file `mi approve` writes), and the agent can
+write proposals but never a metric.
+
+The 実行 pane plans without executing (a dry run: stage, target, estimated
+minutes, allowed/denied and why), submits, ingests a CSV, verifies records,
+rebuilds the index, creates a project and resolves citations. The 監視 pane shows
+watchdog anomalies, agent diagnoses and recoveries after a restart.
+
+### Running it as a service
+
+`~/.config/systemd/user/mi-serve.service` is the deployment used here:
+
+```ini
+ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.168.100.101 --port 8110 --allow-write
+```
+
+`systemctl --user enable --now mi-serve.service`. A server bound beyond loopback
+should sit behind an authenticating proxy; here that is Nginx Proxy Manager plus
+Authentik (SSO) behind Cloudflare Access. The browser UI and the API share the
+origin, so `fetch("api/...")` needs no CORS.
 
 ## The record
 

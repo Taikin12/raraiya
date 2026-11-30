@@ -1,4 +1,4 @@
-# Cairn — container image
+# Raraiya — container image
 #
 # The point of this image is "docker run and it works": no Python version to
 # pick, no package manager to fight, no Node for the base install. Everything the
