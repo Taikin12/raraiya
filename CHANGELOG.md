@@ -29,6 +29,21 @@ disables while its request is in flight.
 
 355 tests, six consecutive clean runs.
 
+## [0.9.3] - `mi workspace init` exists now, and the docs stopped lying
+
+`mi workspace` with no workspace file printed "create one with: mi workspace init
+--name materials --members HER plating", and there was no such command. Added
+`init` / `add` / `remove`; `init` discovers members from the mi.toml files
+already present, refuses to clobber without `--force`, and exits 2 without
+`--name`. The pre-existing `mi workspace <dir>` form still lists.
+
+README: the Web UI section claimed read-only-by-design and that running and
+approving stay in the CLI, which stopped being true two releases ago. It now
+documents what `--allow-write` unlocks, the two rules that still hold (a heavy
+stage needs the same fingerprinted approval as `mi approve`; the agent writes
+proposals, never metrics), and the systemd unit as deployed.
+
+362 tests.
 ## [0.9.1] - Recovery after a restart
 
 A job started with `start_new_session` survives the daemon, but the daemon did not
