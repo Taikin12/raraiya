@@ -21,6 +21,8 @@ const state = {
   selected: null,
   hidden: new Set(),
   monitoring: { events: [], unseen: 0 },
+  jobsDetailId: null,
+  jobsPollTimer: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -93,7 +95,7 @@ async function loadProject(name) {
     picker.hidden = true;
   }
   $("#status-line").textContent =
-    `${status.records} records · ${status.metrics} metrics${status.writable ? "" : " · 読み取り専用"}`;
+    `${status.records} 記録 · ${status.metrics} 指標${status.writable ? "" : " · 読み取り専用"}`;
   const actor = status.actor || {};
   const el = $("#actor");
   el.textContent = actor.name || "unknown";
@@ -170,6 +172,7 @@ function renderTabs() {
 
 function activate(id) {
   state.active = id;
+  if (!id || !id.startsWith("jobs:")) stopJobPoll();
   renderTabs();
   for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
@@ -517,9 +520,69 @@ async function generateProposals() {
 
 async function loadJobs() {
   const jobs = await api(`${API}/jobs`);
+  const selectedId = state.jobsDetailId;
   $("#jobs").innerHTML = jobs.length ? `<table><thead><tr><th>id</th><th>stage</th><th>状態</th><th>exit</th></tr></thead><tbody>` +
-    jobs.map((j) => `<tr><td class="mono">${esc(j.id)}</td><td>${esc(j.stage)}</td><td>${esc(j.status)}</td><td class="num">${j.exit_code ?? "—"}</td></tr>`).join("") +
+    jobs.map((j) => `<tr data-job="${esc(j.id)}" class="job-row${j.id === selectedId ? " selected" : ""}"><td class="mono">${esc(j.id)}</td><td>${esc(j.stage)}</td><td>${esc(j.status)}</td><td class="num">${j.exit_code ?? "—"}</td></tr>`).join("") +
     `</tbody></table>` : `<div class="empty">ジョブはありません</div>`;
+  if (selectedId) {
+    const current = jobs.find((j) => j.id === selectedId);
+    if (current) {
+      await renderJobDetail(current);
+      if (current.status === "queued" || current.status === "running") {
+        startJobPoll(selectedId);
+      } else {
+        stopJobPoll();
+      }
+    } else {
+      state.jobsDetailId = null;
+      $("#job-detail").innerHTML = "";
+      stopJobPoll();
+    }
+  }
+}
+
+async function renderJobDetail(j) {
+  let detail = j;
+  try {
+    detail = await api(`${API}/jobs/${encodeURIComponent(j.id)}`);
+  } catch { /* use list payload */ }
+  const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString("ja-JP") : "—";
+  const logLines = (detail.log || []).slice(-200);
+  const errBlock = detail.error ? `<div class="job-err"><strong>エラー:</strong> ${esc(detail.error)}</div>` : "";
+  const logBlock = logLines.length
+    ? `<pre class="job-log" aria-live="polite">${esc(logLines.join("\n"))}</pre>`
+    : `<p class="dim small">ログはまだありません</p>`;
+  $("#job-detail").innerHTML = `
+    <div class="job-detail-head">
+      <h3>ジョブ ${esc(detail.id)}</h3>
+      <button type="button" class="link-btn" id="job-detail-close" aria-label="閉じる">✕</button>
+    </div>
+    <dl class="job-meta">
+      <div><dt>状態</dt><dd>${esc(detail.status)}</dd></div>
+      <div><dt>ステージ</dt><dd>${esc(detail.stage)}</dd></div>
+      <div><dt>開始</dt><dd>${fmtTime(detail.started_at)}</dd></div>
+      <div><dt>終了</dt><dd>${fmtTime(detail.finished_at)}</dd></div>
+      <div><dt>exit</dt><dd class="num">${detail.exit_code ?? "—"}</dd></div>
+    </dl>
+    ${errBlock}
+    <h4>ログ（最大 ${logLines.length} 行）</h4>
+    ${logBlock}`;
+}
+
+function startJobPoll(jobId) {
+  stopJobPoll();
+  state.jobsPollTimer = setInterval(async () => {
+    if (!state.active || !state.active.startsWith("jobs:")) { stopJobPoll(); return; }
+    try {
+      const j = await api(`${API}/jobs/${encodeURIComponent(jobId)}`);
+      await renderJobDetail(j);
+      if (j.status !== "queued" && j.status !== "running") stopJobPoll();
+    } catch { stopJobPoll(); }
+  }, 2000);
+}
+
+function stopJobPoll() {
+  if (state.jobsPollTimer) { clearInterval(state.jobsPollTimer); state.jobsPollTimer = null; }
 }
 
 /* ---------------------------------------------------------------- home */
@@ -536,7 +599,7 @@ async function loadHome() {
 
   $("#home-title").textContent = data.project;
   const bits = [data.workspace !== data.project ? data.workspace : null,
-                `${data.records} records`, `${data.metrics} metrics`]
+                `${data.records} 記録`, `${data.metrics} 指標`]
     .filter(Boolean);
   $("#home-sub").textContent = bits.join(" · ");
 
@@ -576,7 +639,10 @@ async function loadHome() {
     steps.push(["<code>mi propose</code> で次の実験を提案させる", ""]);
     steps.push(["<code>mi report</code> でノートとスライドを生成", ""]);
   }
-  $("#home-steps").innerHTML = steps.map(([a, b]) =>
+  const firstStep = hasRecords
+    ? `<li><button type="button" class="step-action" data-goto="records">記録を見る</button><span class="dim small">${data.records} 件の計算結果から探す</span></li>`
+    : "";
+  $("#home-steps").innerHTML = firstStep + steps.map(([a, b]) =>
     `<li><span>${a}</span>${b ? `<span class="dim small">${b}</span>` : ""}</li>`).join("");
 
   $("#home-recent").innerHTML = data.recent_records.length
@@ -1519,13 +1585,6 @@ async function resolveCite() {
 
 function initTabsNav() {
   ensureTab("home", "main", "ホーム");
-  ensureTab("records", "main", "記録");
-  ensureTab("notes", "main", "ノート");
-  ensureTab("proposals", "main", "提案");
-  ensureTab("jobs", "main", "ジョブ");
-  ensureTab("run", "main", "実行");
-  ensureTab("monitoring", "main", "監視");
-  ensureTab("settings", "main", "設定");
   activate(tabId(state.tabs[0]));
 }
 
@@ -1592,7 +1651,8 @@ async function boot() {
     const go = ev.target.closest("[data-goto]");
     if (go) {
       const kind = go.dataset.goto;
-      activate(ensureTab(kind, "main", kind === "notes" ? "ノート" : kind === "jobs" ? "ジョブ" : "提案"));
+      const titles = { records: "記録", notes: "ノート", proposals: "提案", jobs: "ジョブ", run: "実行", monitoring: "監視" };
+      activate(ensureTab(kind, "main", titles[kind] || kind));
     }
   });
 
@@ -1602,6 +1662,25 @@ async function boot() {
     void promoteProposal(b.dataset.promote, b.dataset.status);
   });
   $("#propose-btn").addEventListener("click", () => void generateProposals());
+
+  $("#jobs").addEventListener("click", (ev) => {
+    const row = ev.target.closest("[data-job]");
+    if (!row) return;
+    state.jobsDetailId = row.dataset.job;
+    $("#jobs").querySelectorAll(".job-row").forEach((r) => r.classList.toggle("selected", r === row));
+    void loadJobs();
+  });
+  $("#job-detail").addEventListener("click", (ev) => {
+    if (ev.target.closest("#job-detail-close")) {
+      state.jobsDetailId = null;
+      $("#job-detail").innerHTML = "";
+      $("#jobs").querySelectorAll(".job-row.selected").forEach((r) => r.classList.remove("selected"));
+      stopJobPoll();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopJobPoll();
+  });
 
   $("#pane-run").addEventListener("click", (ev) => {
     const t = ev.target;
@@ -1620,7 +1699,7 @@ async function boot() {
   $("#note-body").addEventListener("input", () => { $("#note-preview").hidden = true; });
 
   $("#ws-btn").addEventListener("click", () => void openWorkspaceDialog());
-  $("#ws-edit").addEventListener("click", () => void openWorkspaceDialog());
+  $("#ws-edit").addEventListener("click", () => { activate(ensureTab("settings", "main", "設定")); });
   $("#ws-close").addEventListener("click", () => {
     $("#ws-dialog").close();
     $("#ws-btn").setAttribute("aria-expanded", "false");

@@ -30,7 +30,7 @@
     <div class="side-foot">
       <span id="actor" class="actor" title="操作している人"></span>
       <span id="status-line">…</span>
-      <button class="link-btn" type="button" id="ws-edit" title="ワークスペース">⚙</button>
+      <button class="link-btn" type="button" id="ws-edit" title="設定" aria-label="設定">⚙</button>
     </div>
   </aside>
 
@@ -47,6 +47,15 @@
         </header>
 
         <div class="home-stats" id="home-stats"></div>
+
+        <nav class="home-nav" aria-label="画面">
+          <button type="button" class="home-nav-btn" data-goto="records">記録</button>
+          <button type="button" class="home-nav-btn" data-goto="notes">ノート</button>
+          <button type="button" class="home-nav-btn" data-goto="proposals">提案</button>
+          <button type="button" class="home-nav-btn" data-goto="jobs">ジョブ</button>
+          <button type="button" class="home-nav-btn" data-goto="run">実行</button>
+          <button type="button" class="home-nav-btn" data-goto="monitoring">監視</button>
+        </nav>
 
         <div class="home-grid">
           <section class="home-card" aria-labelledby="h-start">
@@ -182,6 +191,7 @@
     <!-- jobs -->
     <div class="pane jobs-pane" id="pane-jobs" hidden>
       <div id="jobs"></div>
+      <div id="job-detail" class="job-detail" aria-live="polite"></div>
     </div>
 
     <!-- run -->

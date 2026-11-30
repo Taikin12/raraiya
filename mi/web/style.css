@@ -573,3 +573,86 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
 .run-cite-unresolved {
   color: var(--color-semantic-error-1); font-size: 12px; margin-top: 4px;
 }
+
+/* ---------------------------------------------------------------- home nav */
+
+.home-nav {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin: 0 0 22px; padding: 0;
+}
+.home-nav-btn {
+  font: inherit; font-size: 13px; cursor: pointer;
+  /* min 44px tall: the buttons are the only way into five panes on a touch
+     screen, and a 35px target is below the DADS/WAIC tap-target guidance. */
+  min-height: 44px;
+  padding: 8px 18px; border-radius: var(--border-radius-8);
+  background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line);
+  transition: background .15s, border-color .15s;
+}
+.home-nav-btn:hover {
+  background: var(--bg);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.home-nav-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.step-action {
+  font: inherit; font-size: 13px; cursor: pointer;
+  background: none; border: 0; color: var(--accent);
+  padding: 0; text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.step-action:hover { text-decoration-thickness: 2px; }
+.step-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--border-radius-4);
+}
+
+/* ---------------------------------------------------------------- job detail */
+
+.jobs-pane { padding: 16px 20px; }
+.job-row { cursor: pointer; }
+.job-row:hover { background: var(--panel); }
+.job-row.selected { background: var(--accent-soft); }
+
+.job-detail {
+  margin-top: 16px; padding: 16px 18px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--border-radius-8);
+}
+.job-detail:empty { display: none; }
+.job-detail-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.job-detail-head h3 { margin: 0; font-size: 14px; }
+.job-meta {
+  display: grid; gap: 6px 18px; margin: 0 0 10px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  font-size: 13px;
+}
+.job-meta div { display: flex; gap: 6px; align-items: baseline; }
+.job-meta dt { color: var(--dim); font-weight: 600; min-width: 48px; }
+.job-meta dd { margin: 0; }
+.job-meta .num { font-variant-numeric: tabular-nums; font-family: var(--font-family-mono); }
+.job-err {
+  margin: 8px 0; padding: 8px 10px;
+  background: var(--color-semantic-error-1);
+  color: var(--bg); border-radius: var(--border-radius-8);
+  font-size: 13px;
+}
+.job-detail h4 { font-size: 12px; margin: 10px 0 4px; color: var(--dim); }
+.job-log {
+  font: 12px/1.5 var(--font-family-mono);
+  background: var(--bg); color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-8);
+  padding: 10px 12px; margin: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 400px; overflow-y: auto;
+}
