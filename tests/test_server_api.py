@@ -1,0 +1,247 @@
+"""The new API endpoints, tested against a real in-process server.
+
+Mirrors test_client.py: spin up the actual HTTP server on an ephemeral port and
+drive it through mi.client. The wire format is the contract.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from mi import manifest, scaffold, workspace
+from mi.client import Client, ServerError
+from mi.record import Metric, Record, write_record
+from mi.server.http import App, make_handler
+
+
+@pytest.fixture()
+def server(tmp_path):
+    from http.server import ThreadingHTTPServer
+
+    scaffold.create(tmp_path / "one", "one")
+    workspace.write(tmp_path, "lab", ["one"])
+    app = App(roots=[tmp_path], allow_write=True, actor="tester")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Client(f"http://127.0.0.1:{port}"), app, tmp_path
+    finally:
+        httpd.shutdown()
+        app.queue.stop()
+        httpd.server_close()
+
+
+@pytest.fixture()
+def readonly_server(tmp_path):
+    from http.server import ThreadingHTTPServer
+
+    scaffold.create(tmp_path / "one", "one")
+    app = App(roots=[tmp_path], allow_write=False)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Client(f"http://127.0.0.1:{port}"), app, tmp_path
+    finally:
+        httpd.shutdown()
+        app.queue.stop()
+        httpd.server_close()
+
+
+def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> Path:
+    with path.open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(rows)
+    return path
+
+
+# ---------------------------------------------------------------- plugins / nodes
+
+
+def test_plugins_returns_list_with_names(server):
+    client, _app, _tmp = server
+    data = client.get("/api/plugins")
+    assert "plugins" in data
+    names = [p["name"] for p in data["plugins"]]
+    assert "generic" in names
+
+
+def test_nodes_returns_registry_shape(server):
+    client, _app, _tmp = server
+    data = client.get("/api/nodes")
+    assert "path" in data
+    assert "default" in data
+    assert "nodes" in data
+    assert isinstance(data["nodes"], list)
+    # "local" is always present.
+    assert any(n["name"] == "local" for n in data["nodes"])
+
+
+# ---------------------------------------------------------------- plan
+
+
+def test_plan_expands_deps_and_estimates_without_executing(server):
+    client, _app, tmp = server
+    # The scaffolded project has a single stage "run".
+    plan = client.get("/api/plan", stage="run", items="2")
+    assert isinstance(plan, list)
+    assert plan, "plan should return at least one entry"
+    step = plan[0]
+    assert step["stage"] == "run"
+    assert "argv" in step
+    assert "estimated_min" in step
+    assert "allowed" in step
+    assert "reason" in step
+    assert "heavy" in step
+    assert "needs_approval" in step
+    # The plan endpoint must not execute anything: no execs/ directory.
+    project_root = tmp / "one"
+    assert not (project_root / "execs").exists(), "plan must not create execs/"
+
+
+def test_plan_post_accepts_list(server):
+    client, _app, _tmp = server
+    plan = client.post("/api/plan", {"stage": ["run"], "items": 3})
+    assert isinstance(plan, list)
+    assert plan[0]["stage"] == "run"
+
+
+def test_plan_unknown_stage_is_404(server):
+    client, _app, _tmp = server
+    with pytest.raises(ServerError) as exc:
+        client.get("/api/plan", stage="nope")
+    assert exc.value.status == 404
+
+
+# ---------------------------------------------------------------- collect
+
+
+def test_collect_rebuilds_index_after_manual_result(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    # Write a result.json by hand, then collect should pick it up.
+    record = Record(
+        project="one",
+        record="run/manual",
+        stage="run",
+        params={"label": "manual"},
+        metrics=[Metric("x", 1.5, "unit")],
+        exec_id="manual",
+        env={"host": "test"},
+    )
+    target = project_root / "runs" / "run" / "manual" / "run__manual"
+    write_record(target, record)
+
+    result = client.post("/api/collect")
+    assert result["project"] == "one"
+    assert result["records"] >= 1
+
+
+# ---------------------------------------------------------------- verify
+
+
+def test_verify_returns_zero_errors_for_example(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    # Write a valid record so verify has something to check.
+    record = Record(
+        project="one",
+        record="run/ok",
+        stage="run",
+        params={"label": "ok"},
+        metrics=[Metric("x", 1.0, "unit")],
+        exec_id="ok",
+        env={"host": "test"},
+    )
+    target = project_root / "runs" / "run" / "ok" / "run__ok"
+    write_record(target, record)
+
+    result = client.get("/api/verify")
+    assert result["checked"] >= 1
+    assert result["errors"] == []
+    assert isinstance(result["warnings"], list)
+
+
+# ---------------------------------------------------------------- curate
+
+
+def test_curate_writes_records_and_report(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    csv_path = _write_csv(
+        project_root / "raw.csv",
+        ["sample", "dG_H"],
+        [["Ni", "-0.28"], ["NiCo", "-0.30"]],
+    )
+    # The source must be passed relative to the project root.
+    result = client.post("/api/curate", {"source": "raw.csv", "stage": "curated"})
+    assert result["records"] == 2
+    assert result["rows_in"] == 2
+    assert result["rows_out"] == 2
+    assert "report" in result
+    # The records must be visible via verify now.
+    verify = client.get("/api/verify")
+    assert verify["checked"] >= 2
+
+
+def test_curate_refuses_to_escape_project_root(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    # Write a CSV outside the project root.
+    outside = tmp / "outside.csv"
+    _write_csv(outside, ["sample", "dG_H"], [["Ni", "-0.28"]])
+    # Try to reach it via a relative path that escapes.
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/curate", {"source": "../outside.csv"})
+    assert exc.value.status == 400
+
+
+def test_curate_dry_run_does_not_write(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    _write_csv(
+        project_root / "raw.csv",
+        ["sample", "dG_H"],
+        [["Ni", "-0.28"]],
+    )
+    result = client.post("/api/curate", {"source": "raw.csv", "dry_run": True})
+    assert "rows" in result
+    assert "report" in result
+    # No records should have been written.
+    verify = client.get("/api/verify")
+    assert verify["checked"] == 0
+
+
+# ---------------------------------------------------------------- read-only
+
+
+def test_read_only_refuses_collect(readonly_server):
+    client, _app, _tmp = readonly_server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/collect")
+    assert exc.value.status == 403
+    assert "read-only" in str(exc.value).lower()
+
+
+def test_read_only_refuses_curate(readonly_server):
+    client, _app, tmp = readonly_server
+    project_root = tmp / "one"
+    _write_csv(
+        project_root / "raw.csv",
+        ["sample", "dG_H"],
+        [["Ni", "-0.28"]],
+    )
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/curate", {"source": "raw.csv"})
+    assert exc.value.status == 403
+    assert "read-only" in str(exc.value).lower()

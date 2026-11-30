@@ -26,12 +26,16 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .. import curate as curate_mod
 from .. import manifest as manifest_mod
 from .. import config as config_mod
 from .. import identity as identity_mod
+from .. import nodes as nodes_mod
 from .. import notes as notes_mod
+from .. import policy as policy_mod
 from .. import proposal as proposal_mod
-from .. import registry, report
+from .. import record as record_mod
+from .. import registry, report, runner
 from ..plugin import load as load_plugin
 from .. import workspace as workspace_mod
 from . import files as files_mod
@@ -511,6 +515,184 @@ class App:
             for _path, p in proposal_mod.discover(project.root)
         ]
 
+    # -------------------------------------------------- plugins / nodes / plan
+
+    def plugins(self) -> dict:
+        """List the plugins the harness can load.
+
+        Mirrors ``mi plugins``: a flat list of names plus each plugin's ``better``
+        map so the UI can render direction labels without a second call.
+        """
+        names = _plugin_names()
+        out: list[dict] = []
+        for name in names:
+            plugin = load_plugin(name)
+            entry: dict = {"name": plugin.name}
+            if plugin.better:
+                entry["better"] = dict(plugin.better)
+            out.append(entry)
+        return {"plugins": out}
+
+    def nodes(self) -> dict:
+        """The compute-node registry, mirroring ``mi nodes``."""
+        registry_nodes = nodes_mod.load()
+        default = nodes_mod.default_node()
+        allocator = nodes_mod.GpuAllocator()
+        return {
+            "path": str(nodes_mod.nodes_path()),
+            "default": default,
+            "nodes": [
+                {**n.as_dict(), "default": n.name == default, "held_gpus": allocator.held(n)}
+                for n in registry_nodes.values()
+            ],
+        }
+
+    def plan(self, stages: list[str], *, items: int = 1, params: dict | None = None,
+             project_name: str = "", root_id: str = "") -> list[dict]:
+        """Dry-run: what would run, and may it? No execution, no side effects.
+
+        Mirrors ``mi plan``. The caller sees the same verdict the runner would
+        produce, including dependency expansion, so the UI can surface "this
+        needs approval" before the user presses run.
+        """
+        project = self.project(project_name, root_id)
+        params = params or {}
+        ordered = manifest_mod.order(project, stages)
+        out: list[dict] = []
+        for name in ordered:
+            stage = project.stage(name)
+            fp = runner.fingerprint(project, stage, params, [])
+            verdict = policy_mod.check(project, stage, fp, items)
+            argv = runner.build_argv(project, stage, project.targets[stage.target], params)
+            out.append({
+                "stage": name,
+                "target": stage.target,
+                "argv": argv,
+                "estimated_min": round(policy_mod.estimate_min(stage, items), 1),
+                **verdict.as_dict(),
+            })
+        return out
+
+    def collect(self, project_name: str = "", root_id: str = "") -> dict:
+        """Rebuild the records index from disk. Write-gated: the index is state."""
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        project = self.project(project_name, root_id)
+        db = registry.connect(project.root / ".mi" / "index.sqlite")
+        try:
+            result = registry.collect(project.root, project.result_dir, db)
+        finally:
+            db.close()
+        return {"project": project.name, **result}
+
+    def verify(self, plugin_name: str = "", project_name: str = "", root_id: str = "") -> dict:
+        """Check every record on disk against the plugin's rules.
+
+        Mirrors ``mi verify``: per-record validation plus a cross-check over
+        each metric's series. Returns counts and lists, never raises on a bad
+        record — the caller wants the list, not an exception.
+        """
+        project = self.project(project_name, root_id)
+        plugin = load_plugin(plugin_name or project.plugin)
+        found = record_mod.discover(project.root, project.result_dir)
+        errors: list[dict] = []
+        warnings: list[str] = []
+        for path, record in found:
+            try:
+                warnings.extend(plugin.validate(record))
+            except record_mod.RecordError as exc:
+                errors.append({"path": str(path), "error": str(exc)})
+        by_metric: dict[str, list[dict]] = {}
+        db = registry.connect(project.root / ".mi" / "index.sqlite")
+        try:
+            for name in {m.name for _p, rec in found for m in rec.metrics}:
+                by_metric[name] = registry.series(db, name, project.name)
+        finally:
+            db.close()
+        warnings.extend(plugin.cross_check(by_metric))
+        return {
+            "project": project.name,
+            "checked": len(found),
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    def curate(self, payload: dict, project_name: str = "", root_id: str = "") -> dict:
+        """Normalise a raw CSV into records, with a report of what was flagged.
+
+        ``source`` is resolved relative to the active project root and must stay
+        inside it — a CSV path is a file path, and file paths have to be
+        contained. Mirrors ``mi curate``.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        project = self.project(project_name, root_id)
+        source_rel = (payload.get("source") or "").strip()
+        if not source_rel:
+            return {"error": "source is required"}
+        try:
+            normalised = files_mod.normalise(source_rel)
+        except files_mod.PathError as exc:
+            raise files_mod.PathError(str(exc)) from exc
+        source = (project.root / normalised).resolve()
+        # Containment: even a path that normalise accepts must still live under
+        # the project root after symlink resolution.
+        try:
+            source.relative_to(project.root.resolve())
+        except ValueError:
+            raise files_mod.PathError(f"{source_rel!r} escapes the project root")
+        if not source.is_file():
+            return {"error": f"no such file: {source}"}
+
+        plugin = load_plugin(project.plugin)
+        bounds = None
+        if plugin.name == "her":
+            try:
+                from ..plugins.her import BOUNDS
+                bounds = dict(BOUNDS)
+            except ImportError:
+                bounds = None
+        raw_bounds = payload.get("bounds") or []
+        if raw_bounds:
+            bounds = {}
+            for pair in raw_bounds:
+                if "=" not in pair:
+                    return {"error": f"--bounds expects metric=lo,hi, got {pair!r}"}
+                name, rng = pair.split("=", 1)
+                lo, _, hi = rng.partition(",")
+                try:
+                    bounds[name.strip()] = (float(lo), float(hi))
+                except ValueError:
+                    return {"error": f"bounds for {name!r} must be numeric"}
+
+        targets: dict[str, str] = {}
+        for pair in payload.get("unit") or []:
+            if "=" not in pair:
+                return {"error": f"unit expects name=unit, got {pair!r}"}
+            name, unit = pair.split("=", 1)
+            targets[name.strip()] = unit.strip()
+
+        try:
+            rows, report_obj = curate_mod.curate(
+                source, plugin=plugin, unit_targets=targets, bounds=bounds)
+        except curate_mod.CurateError as exc:
+            return {"error": str(exc)}
+
+        if payload.get("dry_run"):
+            return {"rows": len(rows), "report": report_obj.as_dict()}
+
+        stage = payload.get("stage") or "curated"
+        written = curate_mod.write_curated(
+            project.root, rows, report_obj, stage=stage, project=project.name)
+        # Rebuild the index so the new records are immediately visible.
+        db = registry.connect(project.root / ".mi" / "index.sqlite")
+        try:
+            registry.collect(project.root, project.result_dir, db)
+        finally:
+            db.close()
+        written["project"] = project.name
+        return written
+
     # -------------------------------------------------- writes
 
     def submit(self, payload: dict, actor: str = "") -> dict:
@@ -719,6 +901,24 @@ def make_handler(app: App):
                     return self._json({"last_id": app.bus.last_id})
                 if path == "/api/events":
                     return self._sse(int(query.get("last_id", "0") or 0), query)
+                if path == "/api/plugins":
+                    return self._json(app.plugins())
+                if path == "/api/nodes":
+                    return self._json(app.nodes())
+                if path == "/api/plan":
+                    stage_param = query.get("stage", "")
+                    if not stage_param:
+                        return self._json({"error": "stage is required"}, 400)
+                    try:
+                        items = int(query.get("items", "1") or 1)
+                    except ValueError:
+                        return self._json({"error": "items must be an integer"}, 400)
+                    stages = [s.strip() for s in stage_param.split(",") if s.strip()]
+                    params = {k: v for k, v in (p.split("=", 1) for p in (query.get("params", "") or "").split(",") if "=" in p)}
+                    return self._json(app.plan(stages, items=items, params=params,
+                                               project_name=project, root_id=root_id))
+                if path == "/api/verify":
+                    return self._json(app.verify(query.get("plugin", ""), project, root_id))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:
@@ -771,6 +971,35 @@ def make_handler(app: App):
                     return self._json(app.remove_member({"name": unquote(path.split("/")[-2])}))
                 if path == "/api/proposals/promote":
                     return self._json(app.proposals_promote(body, self._actor()))
+                if path == "/api/plan":
+                    stages = body.get("stage") or []
+                    if isinstance(stages, str):
+                        stages = [stages]
+                    if not stages:
+                        return self._json({"error": "stage is required"}, 400)
+                    try:
+                        items = int(body.get("items", 1) or 1)
+                    except (TypeError, ValueError):
+                        return self._json({"error": "items must be an integer"}, 400)
+                    query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._json(app.plan(
+                        stages, items=items, params=body.get("params") or {},
+                        project_name=query.get("project", "") or body.get("project", ""),
+                        root_id=query.get("root", "") or body.get("workspace", ""),
+                    ))
+                if path == "/api/collect":
+                    query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._json(app.collect(
+                        project_name=query.get("project", "") or body.get("project", ""),
+                        root_id=query.get("root", "") or body.get("workspace", ""),
+                    ))
+                if path == "/api/curate":
+                    query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._json(app.curate(
+                        body,
+                        project_name=query.get("project", "") or body.get("project", ""),
+                        root_id=query.get("root", "") or body.get("workspace", ""),
+                    ))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:

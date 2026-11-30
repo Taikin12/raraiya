@@ -20,6 +20,7 @@ const state = {
   metrics: [],
   selected: null,
   hidden: new Set(),
+  monitoring: { events: [], unseen: 0 },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -155,8 +156,11 @@ function renderTabs() {
     const btn = document.createElement("div");
     btn.className = `tab ${tabId(tab) === state.active ? "active" : ""}`;
     btn.setAttribute("role", "tab");
+    const badge = (tab.kind === "monitoring" && state.monitoring.unseen > 0)
+      ? `<span class="tab-badge" aria-label="未確認 ${state.monitoring.unseen} 件">${state.monitoring.unseen}</span>`
+      : "";
     btn.innerHTML =
-      `<span>${esc(tab.title)}${tab.dirty ? " *" : ""}</span>` +
+      `<span>${esc(tab.title)}${tab.dirty ? " *" : ""}${badge}</span>` +
       `<button class="x" type="button" aria-label="閉じる">✕</button>`;
     btn.onclick = () => activate(tabId(tab));
     btn.querySelector(".x").onclick = (ev) => { ev.stopPropagation(); closeTab(tabId(tab)); };
@@ -167,7 +171,7 @@ function renderTabs() {
 function activate(id) {
   state.active = id;
   renderTabs();
-  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "settings"]) {
+  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "settings", "monitoring"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -185,6 +189,11 @@ function activate(id) {
   if (id.startsWith("proposals:")) void loadProposals();
   if (id.startsWith("jobs:")) void loadJobs();
   if (id.startsWith("settings:")) void loadSettings();
+  if (id.startsWith("monitoring:")) {
+    state.monitoring.unseen = 0;
+    renderTabs();
+    renderOpsList();
+  }
 }
 
 function ensureTab(kind, id, title) {
@@ -439,13 +448,32 @@ async function loadProposals() {
     const metric = p.metric || Object.keys(p.predicted || {})[0] || "";
     const obj = metric.startsWith("dG") ? `|${metric}|` : metric;
     const pred = p.predicted || {};
+    const actions = p.status === "proposed" ? `
+      <div class="card-actions">
+        <button class="btn primary" type="button" data-promote="${esc(p.id)}" data-status="approved">承認</button>
+        <button class="btn" type="button" data-promote="${esc(p.id)}" data-status="rejected">却下</button>
+      </div>` : "";
     return `<article class="card">
       <span class="status ${esc(p.status)}">${esc(p.status)}</span>
       <h3>${esc(p.title)}</h3>
       <div class="pred">${esc(obj)} = ${esc(fmt(pred[metric]))}${pred.sd != null ? ` ± ${esc(fmt(pred.sd))}` : ""}</div>
       <p>${esc(p.rationale || "")}</p>
+      ${actions}
     </article>`;
   }).join("") : `<div class="empty">提案はありません（<code>mi propose</code>）</div>`;
+}
+
+async function promoteProposal(id, status) {
+  try {
+    await api(`${API}/proposals/promote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ id, status })),
+    });
+    await loadProposals();
+  } catch (err) {
+    toast(`失敗しました: ${err.message}`);
+  }
 }
 
 async function loadJobs() {
@@ -773,6 +801,84 @@ function handleChatEvent(ev) {
   }
 }
 
+/* ---------------------------------------------------------------- monitoring */
+
+const MAX_OPS = 100;
+const OPS_KIND = {
+  "job.anomaly": { label: "異常", cls: "anomaly" },
+  "job.diagnosis": { label: "診断", cls: "diagnosis" },
+  "recovery.adopted": { label: "復帰", cls: "recovery" },
+  "recovery.finished": { label: "復帰", cls: "recovery" },
+  "recovery.reconciled": { label: "復帰", cls: "recovery" },
+};
+
+function handleOpsEvent(ev) {
+  const info = OPS_KIND[ev.kind];
+  if (!info) return;
+  const p = ev.payload || {};
+  const subject = p.id || p.exec || "";
+  let detail = "";
+  switch (ev.kind) {
+    case "job.anomaly":
+      detail = p.detail ? `${p.anomaly || ""}: ${p.detail}` : (p.anomaly || "");
+      break;
+    case "job.diagnosis":
+      detail = p.reply || (p.skipped ? "スキップ" : (p.budget != null ? `budget ${p.budget}` : ""));
+      break;
+    case "recovery.adopted":
+      detail = `${p.stage || ""}/${p.action || ""} (adopted)`;
+      break;
+    case "recovery.finished":
+      detail = `${p.stage || ""}/${p.action || ""} → ${p.reason || ""}${p.records != null ? ` (${p.records} records)` : ""}`;
+      break;
+    case "recovery.reconciled":
+      detail = `${p.stage || ""}/${p.action || ""} → ${p.reason || ""}`;
+      break;
+  }
+  const entry = {
+    time: new Date(),
+    kind: ev.kind,
+    label: info.label,
+    cls: info.cls,
+    subject,
+    detail,
+  };
+  state.monitoring.events.unshift(entry);
+  if (state.monitoring.events.length > MAX_OPS) state.monitoring.events.length = MAX_OPS;
+
+  const isMonitoringActive = state.active && state.active.startsWith("monitoring:");
+  if (isMonitoringActive) {
+    renderOpsList();
+  } else {
+    state.monitoring.unseen++;
+  }
+  renderTabs();
+}
+
+function renderOpsList() {
+  const list = $("#ops-list");
+  if (!list) return;
+  const events = state.monitoring.events;
+  const count = $("#ops-count");
+  if (count) count.textContent = events.length ? `${events.length} 件` : "";
+  if (!events.length) {
+    list.innerHTML = `<li class="ops-empty">異常や復帰の記録はありません</li>`;
+    return;
+  }
+  list.innerHTML = events.map((e) => {
+    const t = e.time;
+    const hh = String(t.getHours()).padStart(2, "0");
+    const mm = String(t.getMinutes()).padStart(2, "0");
+    const ss = String(t.getSeconds()).padStart(2, "0");
+    return `<li class="ops-item">
+      <time class="ops-time">${hh}:${mm}:${ss}</time>
+      <span class="ops-badge ${esc(e.cls)}">${esc(e.label)}</span>
+      <span class="ops-subject mono">${esc(e.subject)}</span>
+      <span class="ops-detail">${esc(e.detail)}</span>
+    </li>`;
+  }).join("");
+}
+
 /* ---------------------------------------------------------------- settings */
 
 const cfg = { state: null, view: "form" };
@@ -1079,6 +1185,7 @@ function initTabsNav() {
   ensureTab("notes", "main", "ノート");
   ensureTab("proposals", "main", "提案");
   ensureTab("jobs", "main", "ジョブ");
+  ensureTab("monitoring", "main", "監視");
   ensureTab("settings", "main", "設定");
   activate(tabId(state.tabs[0]));
 }
@@ -1092,6 +1199,7 @@ function initEvents() {
       if (data.kind === "records.collected") toast(`記録を ${data.payload.count} 件追加`);
       if (data.kind === "job.finished") toast(`ジョブ ${data.payload.id}: ${data.payload.status}`);
       handleChatEvent(data);
+      handleOpsEvent(data);
     };
   } catch { /* SSE is an enhancement */ }
 }
@@ -1147,6 +1255,12 @@ async function boot() {
       const kind = go.dataset.goto;
       activate(ensureTab(kind, "main", kind === "notes" ? "ノート" : kind === "jobs" ? "ジョブ" : "提案"));
     }
+  });
+
+  $("#proposals").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-promote]");
+    if (!b) return;
+    void promoteProposal(b.dataset.promote, b.dataset.status);
   });
 
   $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));

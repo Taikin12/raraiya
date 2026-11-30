@@ -1029,9 +1029,13 @@ def cmd_report(args) -> int:
         stage=args.stage or "",
         source=f"{project.root}/{project.result_dir}" + (f" (method={args.method})" if args.method else ""),
     )
-    out = Path(args.out or f"{project.name}-{metric}.md")
-    report.write_note(out, text)
-    written = [str(out)]
+    # Only write the Markdown note when asked for: `--html` alone must not drop
+    # a file into whatever directory the user happened to be in.
+    written: list[str] = []
+    if args.out or not (args.deck or args.html):
+        out = Path(args.out or f"{project.name}-{metric}.md")
+        report.write_note(out, text)
+        written.append(str(out))
     if args.deck:
         deck = report.make_deck(project, plugin, args.title or project.name, metric, rows)
         dpath = Path(args.deck).with_suffix(".md")
