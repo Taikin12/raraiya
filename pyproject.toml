@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "raraiya"
-version = "0.9.1"
+version = "0.9.2"
 description = "Raraiya: a harness for computational research with declared stages, provenance, and a record contract that agents cannot fake."
 readme = "README.md"
 requires-python = ">=3.11"

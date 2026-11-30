@@ -105,6 +105,11 @@
 
     <!-- proposals -->
     <div class="pane proposals-pane" id="pane-proposals" hidden>
+      <div class="proposals-toolbar">
+        <label class="field"><span>指標</span><select id="propose-metric"></select></label>
+        <label class="field"><span>件数</span><input id="propose-n" type="number" min="1" value="5" /></label>
+        <button class="btn primary" type="button" id="propose-btn">提案を生成</button>
+      </div>
       <div id="proposals" class="cards"></div>
     </div>
 
@@ -189,8 +194,18 @@
           <button class="btn" type="button" id="run-plan-btn">計画</button>
           <button class="btn primary" type="button" id="run-submit-btn" disabled>投入</button>
         </div>
-        <p class="dim small" id="run-submit-hint" hidden>承認が必要です（CLI: mi approve）</p>
+        <p class="dim small" id="run-submit-hint" hidden>承認が必要です（下の「承認」ボタンから行えます）</p>
         <div class="run-result" id="run-plan-result" aria-live="polite"></div>
+      </section>
+
+      <section class="run-section" aria-labelledby="run-approve-h">
+        <h2 id="run-approve-h">承認</h2>
+        <div class="run-controls">
+          <label class="field"><span>ステージ名</span><input id="approve-stage" type="text" placeholder="例: screen" /></label>
+          <label class="field"><span>分</span><input id="approve-minutes" type="number" min="1" value="30" /></label>
+          <button class="btn primary" type="button" id="approve-btn">承認</button>
+        </div>
+        <div class="run-result" id="run-approve-result" aria-live="polite"></div>
       </section>
 
       <section class="run-section" aria-labelledby="run-data-h">
@@ -202,6 +217,22 @@
           <button class="btn" type="button" id="data-collect-btn">索引を再構築</button>
         </div>
         <div class="run-result" id="run-data-result" aria-live="polite"></div>
+        <div class="run-controls">
+          <label class="field"><span>引用</span><input id="cite-text" type="text" placeholder="{{cite:KEY}} を含む文" /></label>
+          <button class="btn" type="button" id="cite-btn">解決</button>
+        </div>
+        <div class="run-result" id="run-cite-result" aria-live="polite"></div>
+      </section>
+
+      <section class="run-section" aria-labelledby="run-newproj-h">
+        <h2 id="run-newproj-h">プロジェクト作成</h2>
+        <div class="run-controls">
+          <label class="field"><span>名前</span><input id="newproj-name" type="text" required /></label>
+          <label class="field"><span>ディレクトリ</span><input id="newproj-path" type="text" placeholder="省略時は名前と同じ" /></label>
+          <label class="field"><span>プラグイン</span><select id="newproj-plugin"></select></label>
+          <button class="btn primary" type="button" id="newproj-btn">作成</button>
+        </div>
+        <div class="run-result" id="run-newproj-result" aria-live="polite"></div>
       </section>
 
       <section class="run-section" aria-labelledby="run-nodes-h">

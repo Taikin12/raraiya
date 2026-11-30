@@ -245,3 +245,156 @@ def test_read_only_refuses_curate(readonly_server):
         client.post("/api/curate", {"source": "raw.csv"})
     assert exc.value.status == 403
     assert "read-only" in str(exc.value).lower()
+
+
+# ---------------------------------------------------------------- projects
+
+
+def test_create_project_scaffold_inside_workspace_and_registers_member(server):
+    client, app, tmp = server
+    result = client.post("/api/projects", {"name": "two"})
+    assert result["project"] == "two"
+    assert (tmp / "two" / "mi.toml").is_file()
+    # The new project must appear in the workspace members list.
+    assert any(m["name"] == "two" for m in result["members"])
+    # And it must be usable as a project right away.
+    status = client.get("/api/status", project="two")
+    assert status["project"] == "two"
+
+
+def test_create_project_path_escape_is_400(server):
+    client, _app, _tmp = server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/projects", {"name": "escape", "path": "../escape"})
+    assert exc.value.status == 400
+
+
+def test_create_project_duplicate_is_422(server):
+    client, _app, _tmp = server
+    # First create succeeds.
+    client.post("/api/projects", {"name": "dup"})
+    # Second create on the same path must fail.
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/projects", {"name": "dup"})
+    assert exc.value.status == 422
+
+
+def test_create_project_read_only_is_403(readonly_server):
+    client, _app, _tmp = readonly_server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/projects", {"name": "nope"})
+    assert exc.value.status == 403
+    assert "read-only" in str(exc.value).lower()
+
+
+# ---------------------------------------------------------------- approve
+
+
+def test_approve_heavy_stage_clears_needs_approval(server):
+    client, app, tmp = server
+    project_root = tmp / "one"
+    # Patch the manifest to declare a heavy stage.
+    manifest_path = project_root / "mi.toml"
+    original = manifest_path.read_text()
+    manifest_path.write_text(
+        original
+        + '\n[stages.heavy_dft]\n'
+        + 'cmd = "echo ok"\n'
+        + 'target = "local"\n'
+        + 'heavy = true\n'
+        + 'est_min_per_item = 200\n'
+    )
+    # The App caches the manifest; reopen so it picks up the new stage.
+    app.reopen_workspace(app.active_root.id)
+    # Before approval, plan reports needs_approval.
+    plan_before = client.get("/api/plan", stage="heavy_dft")
+    assert any(step["needs_approval"] for step in plan_before)
+    # Approve it.
+    result = client.post("/api/approve", {"stage": "heavy_dft"})
+    assert result["approved"]
+    assert result["approved"][0]["stage"] == "heavy_dft"
+    # After approval, plan no longer needs it.
+    plan_after = client.get("/api/plan", stage="heavy_dft")
+    assert not any(step["needs_approval"] for step in plan_after)
+
+
+# ---------------------------------------------------------------- propose
+
+
+def _seed_records_with_x(project_root: Path, metric: str = "score", n: int = 6) -> None:
+    """Write n records with a numeric `x` param so the generic plugin's default
+    features() can encode them for the GP."""
+    for i in range(n):
+        record = Record(
+            project="one",
+            record=f"run/r{i}",
+            stage="run",
+            params={"x": float(i)},
+            metrics=[Metric(metric, float((i - 2.5) ** 2))],
+            exec_id=f"r{i}",
+            env={"host": "test"},
+        )
+        target = project_root / "runs" / "run" / f"r{i}" / f"run__r{i}"
+        write_record(target, record)
+
+
+def test_propose_writes_files_and_returns_payload(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    _seed_records_with_x(project_root)
+    client.post("/api/collect")
+    result = client.post("/api/propose", {"n": 3})
+    assert result["project"] == "one"
+    assert result["metric"] == "score"
+    assert result["observations"] == 6
+    assert len(result["proposals"]) == 3
+    assert len(result["written"]) == 3
+    # The proposal files must exist on disk.
+    for path in result["written"]:
+        assert Path(path).is_file()
+
+
+def test_propose_insufficient_data_is_422(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    # Only two records: the GP needs at least 5.
+    _seed_records_with_x(project_root, n=2)
+    client.post("/api/collect")
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/propose")
+    assert exc.value.status == 422
+
+
+# ---------------------------------------------------------------- cite
+
+
+def test_cite_unknown_key_returns_unresolved(server):
+    client, _app, _tmp = server
+    result = client.get("/api/cite", text="see {{cite:ABCDEFGH}}")
+    assert result["unresolved"] == ["ABCDEFGH"]
+    assert result["resolved"] == {}
+    assert result["bibliography"] == []
+
+
+def test_cite_resolves_from_populated_cache(server):
+    client, _app, tmp = server
+    project_root = tmp / "one"
+    # Write a literature cache file at the project root (where load_cache looks).
+    cache_dir = project_root / "literature"
+    cache_dir.mkdir()
+    cache_file = cache_dir / "zotero_cache.json"
+    cache_file.write_text(json.dumps({
+        "schema": "mi.literature/1",
+        "items": {
+            "ABCD1234": {
+                "key": "ABCD1234",
+                "title": "A real paper",
+                "authors": ["Doe, J."],
+                "year": "2024",
+            }
+        },
+    }))
+    result = client.get("/api/cite", text="see {{cite:ABCD1234}}")
+    assert "ABCD1234" in result["resolved"]
+    assert result["unresolved"] == []
+    assert result["bibliography"]

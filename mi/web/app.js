@@ -444,6 +444,22 @@ async function loadRecords() {
 /* ---------------------------------------------------------------- proposals / jobs */
 
 async function loadProposals() {
+  if (!state.metrics.length) {
+    try {
+      const metrics = await api(`${API}/metrics`);
+      state.metrics = metrics.sort((a, b) => {
+        const order = ["dG_H", "dG_OH", "dG_H2O", "D", "Ea", "dE_H"];
+        const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name);
+      });
+    } catch { /* metrics are optional */ }
+  }
+  const mSel = $("#propose-metric");
+  if (mSel && mSel.options.length === 0) {
+    mSel.innerHTML = `<option value="">（既定）</option>` + state.metrics
+      .map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${m.unit ? ` (${esc(m.unit)})` : ""}</option>`)
+      .join("");
+  }
   const items = await api(`${API}/proposals`);
   $("#proposals").innerHTML = items.length ? items.map((p) => {
     const metric = p.metric || Object.keys(p.predicted || {})[0] || "";
@@ -474,6 +490,28 @@ async function promoteProposal(id, status) {
     await loadProposals();
   } catch (err) {
     toast(`失敗しました: ${err.message}`);
+  }
+}
+
+async function generateProposals() {
+  const metric = $("#propose-metric").value;
+  const n = parseInt($("#propose-n").value, 10) || 5;
+  const btn = $("#propose-btn");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/propose`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ metric: metric || undefined, n })),
+    });
+    const written = data.written || [];
+    const count = written.length || (data.proposals || []).length;
+    toast(`${count} 件の提案を生成しました`);
+    await loadProposals();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1189,6 +1227,7 @@ function fmtMin(n) {
 
 async function loadRun() {
   void loadNodes();
+  void loadPlugins();
 }
 
 async function loadNodes() {
@@ -1370,6 +1409,112 @@ async function dataCollect() {
   }
 }
 
+async function loadPlugins() {
+  const sel = $("#newproj-plugin");
+  if (!sel || sel.options.length > 0) return;
+  try {
+    const data = await api(`${API}/plugins`);
+    const plugins = data.plugins || [];
+    sel.innerHTML = plugins.map((p) => {
+      const name = typeof p === "string" ? p : (p.name || String(p));
+      return `<option value="${esc(name)}"${name === "generic" ? " selected" : ""}>${esc(name)}</option>`;
+    }).join("");
+    if (!plugins.length) sel.innerHTML = `<option value="generic">generic</option>`;
+  } catch {
+    sel.innerHTML = `<option value="generic">generic</option>`;
+  }
+}
+
+async function createProject() {
+  const name = $("#newproj-name").value.trim();
+  if (!name) { toast("名前を入力してください"); return; }
+  const path = $("#newproj-path").value.trim();
+  const plugin = $("#newproj-plugin").value;
+  const btn = $("#newproj-btn");
+  const result = $("#run-newproj-result");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ name, path: path || undefined, plugin })),
+    });
+    toast(`作成しました: ${data.root}`);
+    const files = data.files || [];
+    result.innerHTML = files.length
+      ? `<p>ルート: <span class="mono">${esc(data.root)}</span></p><ul class="run-file-list">${files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`
+      : `<p>ルート: <span class="mono">${esc(data.root)}</span></p>`;
+    await loadProject(state.project);
+    await loadTree();
+    $("#newproj-name").value = "";
+    $("#newproj-path").value = "";
+  } catch (err) {
+    result.innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function approveStage() {
+  const stage = $("#approve-stage").value.trim();
+  if (!stage) { toast("ステージ名を入力してください"); return; }
+  const minutes = parseInt($("#approve-minutes").value, 10) || 30;
+  const btn = $("#approve-btn");
+  const result = $("#run-approve-result");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ stage, minutes })),
+    });
+    const approved = data.approved || [];
+    toast(`${approved.length} 件を承認しました`);
+    result.innerHTML = approved.length
+      ? `<p>${approved.length} 件を承認しました</p><ul class="run-file-list">${approved.map((a) => `<li>${esc(a.stage)}${a.fingerprint ? ` — ${esc(a.fingerprint)}` : ""}</li>`).join("")}</ul>`
+      : `<p class="dim">承認対象がありませんでした</p>`;
+    await runPlan();
+  } catch (err) {
+    result.innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function resolveCite() {
+  const text = $("#cite-text").value.trim();
+  if (!text) { toast("引用テキストを入力してください"); return; }
+  const btn = $("#cite-btn");
+  const result = $("#run-cite-result");
+  btn.disabled = true;
+  try {
+    const data = await api(`${API}/cite?text=${encodeURIComponent(text)}`);
+    let html = `<div class="run-pre">${esc(data.body || "")}</div>`;
+    const bib = data.bibliography || [];
+    if (bib.length) {
+      html += `<div class="run-cite-bib"><dl>` + bib.map((b) => {
+        if (typeof b === "string") return `<dt>${esc(b)}</dt>`;
+        return `<dt>${esc(b.key || "")}</dt><dd>${esc(b.text || "")}</dd>`;
+      }).join("") + `</dl></div>`;
+    }
+    const unresolved = data.unresolved || [];
+    if (unresolved.length) {
+      html += `<p class="run-cite-unresolved">未解決: ${esc(unresolved.join(", "))}</p>`;
+    }
+    if (data.backend_available === false) {
+      html += `<p class="dim small">(Zotero 未接続: キャッシュのみ)</p>`;
+    }
+    result.innerHTML = html;
+  } catch (err) {
+    result.innerHTML = `<p class="run-error">失敗: ${esc(err.message)}</p>`;
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------------------------------------------------------------- wiring */
 
 function initTabsNav() {
@@ -1456,6 +1601,7 @@ async function boot() {
     if (!b) return;
     void promoteProposal(b.dataset.promote, b.dataset.status);
   });
+  $("#propose-btn").addEventListener("click", () => void generateProposals());
 
   $("#pane-run").addEventListener("click", (ev) => {
     const t = ev.target;
@@ -1464,6 +1610,9 @@ async function boot() {
     else if (t.closest("#data-ingest-btn")) void dataIngest();
     else if (t.closest("#data-verify-btn")) void dataVerify();
     else if (t.closest("#data-collect-btn")) void dataCollect();
+    else if (t.closest("#newproj-btn")) void createProject();
+    else if (t.closest("#approve-btn")) void approveStage();
+    else if (t.closest("#cite-btn")) void resolveCite();
   });
 
   $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));

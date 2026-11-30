@@ -27,7 +27,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import curate as curate_mod
+from .. import literature as literature_mod
 from .. import manifest as manifest_mod
+from .. import optimize as optimize_mod
+from .. import scaffold as scaffold_mod
 from .. import config as config_mod
 from .. import identity as identity_mod
 from .. import nodes as nodes_mod
@@ -338,6 +341,12 @@ class App:
             return {"error": f"unknown edit kind {kind!r}"}
 
         self.bus.publish("config.saved", project=project.name, edit=kind)
+        # The root caches parsed manifests. Without this, a plan immediately
+        # after saving still reports the old cost/approval state.
+        try:
+            self.spaces.reopen(self.spaces.active_id)
+        except WorkspaceError:
+            pass
         return {**config_mod.view(project.root), "changed": result.get("changed", True)}
 
     # -------------------------------------------------- workspace
@@ -732,6 +741,171 @@ class App:
         self.bus.publish("proposal.promoted", id=proposal.id, status=proposal.status)
         return {"id": proposal.id, "status": proposal.status}
 
+    # -------------------------------------------------- project creation
+
+    def create_project(self, payload: dict) -> dict:
+        """Scaffold a new project under the active workspace root.
+
+        ``path`` is relative to the active root (lexical containment check),
+        mirroring how ``mi new`` resolves its argument. If omitted the project
+        lands at ``<root>/<name>``. When the active root is a workspace the new
+        project is also registered as a member, so the UI sees it immediately.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        name = (payload.get("name") or "").strip()
+        if not name:
+            return {"error": "name is required"}
+        plugin = (payload.get("plugin") or "").strip() or None
+        rel = (payload.get("path") or "").strip()
+        root = self.active_root.path
+        if rel:
+            try:
+                normalised = files_mod.normalise(rel)
+            except files_mod.PathError as exc:
+                raise files_mod.PathError(str(exc)) from exc
+            target = (root / normalised).resolve()
+            try:
+                target.relative_to(root.resolve())
+            except ValueError:
+                raise files_mod.PathError(f"{rel!r} escapes the workspace root")
+        else:
+            target = (root / name).resolve()
+        if (target / "mi.toml").is_file():
+            raise config_mod.ConfigError(f"{target} already has a mi.toml")
+        written = scaffold_mod.create(target, name, plugin=plugin)
+        if self.active_root.workspace is not None:
+            workspace_mod.add_member(root, name)
+            self.spaces.reopen(self.active_root.id)
+        self.bus.publish("project.created", project=name, root=str(target))
+        return {
+            "project": name,
+            "root": str(target),
+            "files": [str(p) for p in written],
+            "members": self.members,
+        }
+
+    # -------------------------------------------------- approve / propose / cite
+
+    def approve(self, payload: dict) -> dict:
+        """Grant approval for a stage (and its deps) to run.
+
+        Mirrors ``mi approve``: order the stage with its deps, fingerprint each,
+        write the approval file. A subsequent ``plan`` for the same fingerprint
+        then reports ``needs_approval: false``.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
+        stage_name = (payload.get("stage") or "").strip()
+        if not stage_name:
+            return {"error": "stage is required"}
+        params = payload.get("params") or {}
+        minutes = float(payload.get("minutes", 30) or 30)
+        ordered = manifest_mod.order(project, [stage_name])
+        approved: list[dict] = []
+        for name in ordered:
+            stage = project.stage(name)
+            fp = runner.fingerprint(project, stage, params, [])
+            path = policy_mod.grant(project, fp, minutes=minutes)
+            approved.append({"stage": name, "fingerprint": fp, "path": str(path)})
+        self.bus.publish("policy.approved", project=project.name,
+                         stage=stage_name, count=len(approved))
+        return {"approved": approved}
+
+    def propose(self, payload: dict) -> dict:
+        """Generate GP-based proposals for the next measurement.
+
+        Mirrors ``mi propose``: pick a metric from what the project has recorded,
+        fit a GP to the series, write ``proposals/<id>.json`` for each candidate.
+        Insufficient data is a 422 (ProposalError), not a 500.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
+        plugin = load_plugin(project.plugin)
+        with closing(self.conn(project)) as db:
+            available = [
+                r["name"] for r in db.execute(
+                    "SELECT DISTINCT name FROM metrics m "
+                    "JOIN records r ON r.id=m.record_id WHERE r.project=?",
+                    (project.name,),
+                )
+            ]
+            metric = report.pick_metric(available, payload.get("metric"))
+            if not metric:
+                raise proposal_mod.ProposalError("no metrics collected; run `mi collect` first")
+            method = payload.get("method") or ""
+            rows = [
+                r for r in registry.series(db, metric, project.name, method or None)
+                if r.get("value") is not None
+            ]
+            try:
+                found = optimize_mod.propose(
+                    plugin, rows, metric,
+                    n=int(payload.get("n", 5) or 5),
+                    seed=int(payload.get("seed", 0) or 0),
+                )
+            except ValueError as exc:
+                raise proposal_mod.ProposalError(f"cannot propose: {exc}") from exc
+
+            label = plugin.better_label(metric)
+            target = f"|{metric}|" if plugin.better.get(metric, "abs") == "abs" else metric
+            written: list[str] = []
+            proposals_out: list[dict] = []
+            dry_run = bool(payload.get("dry_run"))
+            for cand in found:
+                params = {k: v for k, v in cand.params.items() if not k.startswith("_")}
+                description = (plugin.describe(params) if hasattr(plugin, "describe")
+                               else str(params))
+                prop = proposal_mod.Proposal(
+                    project=project.name,
+                    id=proposal_mod.make_id(params, metric),
+                    title=f"{metric}: {description}",
+                    rationale=(
+                        f"観測 {len(rows)} 点で GP (RBF, noise=1.5·sd) を学習。"
+                        f"期待改善量 EI={cand.ei:.4f}、予測 {target} = {cand.predicted:.3f} "
+                        f"± {cand.sd:.3f}。探索は測定済みの範囲内に限定（外挿しない）。"
+                    ),
+                    params=params,
+                    predicted={metric: cand.predicted, "sd": cand.sd, "ei": cand.ei},
+                    metric=metric,
+                    kind="bo",
+                    proposed_by="mi propose",
+                    model="GP-RBF (stdlib)",
+                )
+                proposals_out.append({"title": prop.title, "predicted": prop.predicted})
+                if not dry_run:
+                    path = proposal_mod.write(project.root, prop)
+                    written.append(str(path))
+        self.bus.publish("proposals.generated", project=project.name,
+                         metric=metric, count=len(proposals_out))
+        return {
+            "project": project.name,
+            "metric": metric,
+            "direction": label,
+            "observations": len(rows),
+            "proposals": proposals_out,
+            "written": written,
+        }
+
+    def cite(self, text: str, project_name: str = "", root_id: str = "") -> dict:
+        """Resolve ``{{cite:KEY}}`` markers against the literature cache.
+
+        Read-only: the cache is loaded from disk, no Zotero network call unless
+        a key is missing *and* a backend is reachable. With no key at all we
+        simply report ``backend_available=false``.
+        """
+        project = self.project(project_name, root_id)
+        cache = literature_mod.load_cache(project.root)
+        zotero = literature_mod.Zotero() if text else None
+        available = zotero.available() if zotero is not None else False
+        resolution = literature_mod.resolve(text or "", zotero=zotero, cache=cache)
+        return {
+            **resolution.as_dict(),
+            "backend_available": available,
+        }
+
 
 def _start_recovery(app) -> None:
     """Adopt runs that outlived a previous server process.
@@ -919,6 +1093,8 @@ def make_handler(app: App):
                                                project_name=project, root_id=root_id))
                 if path == "/api/verify":
                     return self._json(app.verify(query.get("plugin", ""), project, root_id))
+                if path == "/api/cite":
+                    return self._json(app.cite(query.get("text", ""), project, root_id))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:
@@ -1000,6 +1176,12 @@ def make_handler(app: App):
                         project_name=query.get("project", "") or body.get("project", ""),
                         root_id=query.get("root", "") or body.get("workspace", ""),
                     ))
+                if path == "/api/projects":
+                    return self._json(app.create_project(body))
+                if path == "/api/approve":
+                    return self._json(app.approve(body))
+                if path == "/api/propose":
+                    return self._json(app.propose(body))
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:

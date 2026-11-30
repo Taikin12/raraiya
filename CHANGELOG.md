@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.9.2] - Close the last CLI-only capabilities
+
+Three write actions had no server path, so the UI could not reach them:
+
+- `POST /api/projects` — scaffold a project inside the active workspace root and
+  add it as a member. Path escapes are refused (400), an existing mi.toml is 422.
+- `POST /api/approve` — the human action the plan table has been pointing at.
+  Same fingerprint/approval file as `mi approve`, so a later plan reports
+  `needs_approval: false`.
+- `POST /api/propose` — Bayesian proposals, same code path as `mi propose`;
+  422 when there are too few records.
+- `GET /api/cite` — resolve `{{cite:KEY}}` against the cache, reporting
+  `backend_available` instead of calling Zotero when there is no key.
+
+The 実行 pane gains プロジェクト作成, 承認 and a citation checker; the 提案 pane
+gains a generate toolbar. Every result container is `aria-live`, every button
+disables while its request is in flight.
+
+### Fixed (found by an independent verification pass)
+
+- `agent._on_exit` read `proc.poll()` after EOF, which can still be `None`
+  because the child is not reaped yet. It reported `agent exited (None)` and
+  made the exit-code test flaky (1 in ~6 runs). It now waits for the real status.
+- Saving settings did not reload the workspace root, so a plan immediately after
+  a save still used the old manifest (old cost, old approval state). The root is
+  reopened after every settings write.
+
+355 tests, six consecutive clean runs.
+
 ## [0.9.1] - Recovery after a restart
 
 A job started with `start_new_session` survives the daemon, but the daemon did not

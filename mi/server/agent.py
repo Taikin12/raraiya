@@ -130,7 +130,13 @@ class RpcAgent:
                 self._stderr_tail = [*self._stderr_tail[-40:], text]
 
     def _on_exit(self, proc: subprocess.Popen) -> None:
-        code = proc.poll()
+        # EOF on stdout can arrive before the child is reaped, so poll() may
+        # still report None here. Wait briefly for the real status: reporting
+        # "exited (None)" hides the exit code the caller is waiting for.
+        try:
+            code = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            code = proc.poll()
         tail = "\n".join(self._stderr_tail[-8:])
         self._last_error = f"agent exited ({code})" + (f": {tail}" if tail else "")
         self._streaming = False
