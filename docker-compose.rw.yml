@@ -1,17 +1,18 @@
 # Same as docker-compose.yml but with writing enabled.
 #
-#   CAIRN_ROOT=~/MI docker compose -f docker-compose.rw.yml up
+#   RARAIYA_ROOT=~/MI docker compose -f docker-compose.rw.yml up
 #
+# RARAIYA_ROOT also accepts the legacy CAIRN_ROOT name for existing scripts.
 services:
   raraiya:
     build: .
     image: raraiya:local
     ports:
-      - "${CAIRN_PORT:-8099}:8099"
+      - "${RARAIYA_PORT:-${CAIRN_PORT:-8099}}:8099"
     volumes:
-      - "${CAIRN_ROOT:-.}:/work"
+      - "${RARAIYA_ROOT:-${CAIRN_ROOT:-.}}:/work"
     environment:
-      MI_ACTOR: "${CAIRN_ACTOR:-}"
+      MI_ACTOR: "${RARAIYA_ACTOR:-${CAIRN_ACTOR:-}}"
     command:
       - "--host=0.0.0.0"
       - "--port=8099"

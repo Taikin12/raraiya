@@ -1,5 +1,7 @@
 # Raraiya
 
+[日本語版](README.ja.md) · [使い方ガイド（日本語）](docs/guide.ja.md)
+
 Raraiya is a small harness for computational research. You declare the stages that produce
 results, run them locally or over SSH, and every result becomes a **record**: a
 small JSON file with its numbers, its parameters, and the evidence of how it was
@@ -44,14 +46,14 @@ Pick whichever fits your machine. All three give the same server and the same
 
 ```bash
 docker compose up                    # the bundled example, read-only
-CAIRN_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read/write
+RARAIYA_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read/write
 ```
 
 **pip**
 
 ```bash
 pip install raraiya     # distribution name; the command is `mi`
-mi --version             # Raraiya 0.4.0 (mi)
+mi --version             # Raraiya 0.9.3 (mi)
 ```
 
 **From a checkout**
@@ -462,17 +464,20 @@ parameter and the fingerprint changes, so the approval no longer applies.
 
 ## The agent integration
 
-The Pi extension in [`extensions/mi.ts`](extensions/mi.ts) registers seven tools
+The Pi extension in [`extensions/mi.ts`](extensions/mi.ts) registers 14 tools
 that are thin wrappers over the CLI:
 
 | tool | side effects |
 | --- | --- |
-| `mi_status`, `mi_records`, `mi_record` | none |
-| `mi_plan` | none (dry run) |
+| `mi_status`, `mi_records`, `mi_record`, `mi_workspace`, `mi_proposals` | none |
+| `mi_new`, `mi_plan` | none (dry run) |
 | `mi_report` | writes a Markdown file |
-| `mi_propose`, `mi_proposals`, `mi_promote` | proposals only (never results) |
+| `mi_propose` | proposals only (never results) |
+| `mi_promote` | changes a proposal's status |
 | `mi_run` | executes, with a confirmation dialog |
 | `mi_approve` | grants one bounded approval |
+| `mi_curate` | writes records from a CSV |
+| `mi_cite` | resolves citations against Zotero |
 
 It also installs a **gate**: if the agent tries `ssh` to the compute box,
 `micromamba`, `pw.x`, or a `run_*.sh` directly, the call is blocked and the agent
@@ -512,6 +517,9 @@ as prose, versioned with the code.
 | `mi records [--metric M]` | list records or a metric series |
 | `mi record <id>` | one record with provenance |
 | `mi report [--metric M] [--deck] [--html]` | note / Markdown deck / HTML deck |
+| `mi nodes [--add N] [--remove N]` | show / add / remove compute nodes |
+| `mi methods` | list the models/methods present in the records |
+| `mi note [--new TITLE]` | list, create, or render a lab note |
 
 All commands accept `--json` for machine-readable output and `-C` to point at a
 project root.
@@ -544,7 +552,7 @@ tests/               pytest, including a TypeScript smoke test
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 73 tests
+python3 -m pytest tests -q      # 362 tests
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```
