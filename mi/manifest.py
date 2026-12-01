@@ -2,8 +2,8 @@
 
 A project is any directory containing ``mi.toml``. The harness never assumes a
 fixed layout: the manifest says where results go, how to compute, and which
-plugin understands the output. That is what makes the same code usable for HER,
-gas permeation, plating, or anything else.
+plugin understands the output. That is what makes the same code usable for alpha,
+gas beta, gamma, or anything else.
 """
 
 from __future__ import annotations

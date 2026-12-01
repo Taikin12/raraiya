@@ -12,9 +12,9 @@ name = "her"      # the directory name may differ
 plugin = "her"
 result_dir = "runs"
 
-[targets.win11]
+[targets.gpu-box]
 kind = "ssh"
-host = "win11"
+host = "gpu-box"
 workdir = "~/HER"
 prefix = ["wsl.exe", "-d", "Ubuntu", "--", "bash", "-lc"]
 
@@ -24,7 +24,7 @@ cmd = "python place.py"
 [stages.screen]
 # 13 minutes per surface is measured, not guessed
 cmd = "python screen.py --targets {targets}"
-target = "win11"
+target = "gpu-box"
 deps = ["place"]
 est_min_per_item = 13
 gpu = 1
@@ -48,7 +48,7 @@ def test_view_reports_structure(project):
     assert set(view["stages"]) == {"place", "screen", "dft"}
     assert view["stages"]["screen"]["deps"] == ["place"]
     assert view["stages"]["dft"]["heavy"] is True
-    assert view["targets"]["win11"]["kind"] == "ssh"
+    assert view["targets"]["gpu-box"]["kind"] == "ssh"
     assert view["targets"]["local"]["kind"] == "local"
 
 
@@ -104,16 +104,16 @@ def test_stage_without_cmd_is_refused(project):
 
 
 def test_target_edit_preserves_comments(project):
-    config.set_target(project, "win11", {"host": "compute"})
+    config.set_target(project, "gpu-box", {"host": "compute"})
     text = (project / "mi.toml").read_text()
     assert "# HER project" in text
     assert 'host = "compute"' in text
-    assert config.view(project)["targets"]["win11"]["host"] == "compute"
+    assert config.view(project)["targets"]["gpu-box"]["host"] == "compute"
 
 
 def test_removing_a_target_in_use_is_refused(project):
     with pytest.raises(config.ConfigError, match="still uses"):
-        config.remove_target(project, "win11")
+        config.remove_target(project, "gpu-box")
 
 
 def test_local_target_cannot_be_removed(project):

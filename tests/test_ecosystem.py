@@ -121,7 +121,7 @@ def test_example_workspace_is_valid():
     root = Path(__file__).resolve().parent.parent / "examples" / "workspace"
     ws = workspace.load(root)
     assert ws.name == "materials"
-    assert {m.name for m in ws.members} == {"HER", "permeation", "plating"}
+    assert {m.name for m in ws.members} == {"alpha", "beta", "gamma"}
     assert all(m.ok for m in ws.members)
 
 
@@ -208,7 +208,7 @@ def test_server_app_reports_workspace_and_projects(tmp_path):
     app = App(root, allow_write=False)
     status = app.status()
     assert status["workspace"] == "materials"
-    assert {m["name"] for m in status["members"]} == {"HER", "permeation", "plating"}
+    assert {m["name"] for m in status["members"]} == {"alpha", "beta", "gamma"}
     assert status["writable"] is False
     app.queue.stop()
 
@@ -219,7 +219,7 @@ def test_server_refuses_writes_when_read_only(tmp_path):
     app = App(root, allow_write=False)
     from mi.server.http import ReadOnly
     with pytest.raises(ReadOnly, match="read-only"):
-        app.submit({"project": "HER", "stage": "run"})
+        app.submit({"project": "alpha", "stage": "run"})
     app.queue.stop()
 
 

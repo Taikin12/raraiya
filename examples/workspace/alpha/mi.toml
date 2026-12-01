@@ -1,11 +1,11 @@
-# permeation — mi.toml
+# alpha — mi.toml
 # See https://github.com/Taikin12/raraiya for the schema.
 
 [project]
-name = "permeation"
+name = "alpha"
 # Start with the generic plugin so `mi run` / `mi ingest` work immediately.
-# Once you need custom parsing, set plugin = "permeation" and fill in
-# plugins/permeation.py.
+# Once you need custom parsing, set plugin = "her" and fill in
+# plugins/her.py.
 plugin = "generic"
 result_dir = "runs"
 

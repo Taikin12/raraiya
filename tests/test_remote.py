@@ -73,7 +73,7 @@ def _launch_call(shim) -> list[str]:
 def make(tmp_path, project, replies, *, gpus=(), env=None):
     ssh = Shim(tmp_path / "ssh", replies)
     rsync = Shim(tmp_path / "rsync", [])
-    node = nodes.Node(name="gpu1", kind="ssh", host="win11", workdir="~/raraiya", gpus=gpus)
+    node = nodes.Node(name="gpu1", kind="ssh", host="gpu-box", workdir="~/raraiya", gpus=gpus)
     ex = SshExecution(node, [sys.executable, "scripts/run.py"], project, "e1",
                       env=env or {}, ssh=str(ssh.path), rsync=str(rsync.path))
     return ex, ssh, rsync

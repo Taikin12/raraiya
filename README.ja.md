@@ -34,7 +34,7 @@ runs/<id>/result.json   ← the record. commit this.
 
 ```bash
 docker compose up                    # the bundled example, read-only
-RARAIYA_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read/write
+RARAIYA_ROOT=~/lab docker compose -f docker-compose.rw.yml up   # your folder, read/write
 ```
 
 **pip**
@@ -84,7 +84,7 @@ mi collect                # build the index
 
 ```console
 $ mi status
-her  (/home/naoko/HER)
+her  (/home/naoko/alpha)
   stages: dft, place, screen, surfaces
   records: 228  metrics: 31  executions: 47
 
@@ -94,12 +94,12 @@ ok surfaces        0.5 min  軽量（推定 0 分）
 ok place           0.5 min  軽量（推定 0 分）
      $ micromamba run -n mlp python scripts/place_h.py
 ok screen         13.0 min  軽量（推定 13 分）
-     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
 total ≈ 14 min
 
 $ mi plan dft --items 4
 NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
-     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'bash scripts/run_dft.sh "…"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'bash scripts/run_dft.sh "…"'
 ```
 
 この `NO` が設計そのものである。エージェントが勝手に 240 分の DFT を回すことはできない。人間が、その設定に対して事前に承認する。
@@ -112,27 +112,27 @@ NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
 # mi.workspace.toml
 [workspace]
 name = "materials"
-members = ["HER", "hydrogenEmbrittlement", "plating"]
+members = ["alpha", "beta", "gamma"]
 ```
 
 ```console
-$ mi workspace init ~/MI --name materials        # members found from mi.toml
-$ mi workspace add plating ~/MI                  # or add one by hand
+$ mi workspace init ~/lab --name materials        # members found from mi.toml
+$ mi workspace add gamma ~/lab                  # or add one by hand
 $ mi workspace
 materials  (/home/naoko/MI)
-  ok    HER                 plugin=her        stages=screen, dft
-  ok    hydrogen            plugin=generic    stages=md, fdm
-  FAIL  plating             no mi.toml found
+  ok    alpha                 plugin=her        stages=screen, dft
+  ok    beta            plugin=generic    stages=md, fdm
+  FAIL  gamma             no mi.toml found
 ```
 
-メンバーは互いに独立している。状態も継承も共有しないため、それぞれは単独でも使える。ワークスペースのルートからは `mi --member HER status` で一つを指定する。
+メンバーは互いに独立している。状態も継承も共有しないため、それぞれは単独でも使える。ワークスペースのルートからは `mi --member alpha status` で一つを指定する。
 
 ## エコシステムを育てる
 
 三つのコマンドで、参入障壁を下げる。
 
 ```console
-$ mi new plating --plugin plating      # scaffold a project that already runs
+$ mi new gamma --plugin gamma      # scaffold a project that already runs
 $ mi plugins                          # what plugins exist, built-in and local
 ```
 
@@ -141,12 +141,12 @@ $ mi plugins                          # what plugins exist, built-in and local
 プラグインとは単なるファイルである。
 
 ```python
-# <project>/plugins/plating.py
+# <project>/plugins/gamma.py
 from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
 class PlatingPlugin(Plugin):
-    name = "plating"
+    name = "gamma"
     better = {"thickness_um": "max", "throw_ratio": "max"}
 
     def split(self, ctx: ExecContext) -> list[Record]:
@@ -158,7 +158,7 @@ class PlatingPlugin(Plugin):
 PLUGIN = PlatingPlugin()
 ```
 
-`mi.toml` に `plugin = "plating"` と書くと、`<project>/plugins` から読み込まれる。インストールは不要である。プロジェクトのプラグインは同名の組込プラグインを隠すため、ハーネス本体を修正する代わりに `her` をローカルでフォークできる。
+`mi.toml` に `plugin = "gamma"` と書くと、`<project>/plugins` から読み込まれる。インストールは不要である。プロジェクトのプラグインは同名の組込プラグインを隠すため、ハーネス本体を修正する代わりに `her` をローカルでフォークできる。
 
 ## 誰がやったか
 
@@ -233,9 +233,9 @@ mi jobs --server http://compute:8099
 計算ノードは `~/.mi-harness/compute_nodes.json` に保存する。これはプロジェクトではなく人に属する情報である（`MI_CONFIG_DIR` で場所を上書きできる）。
 
 ```console
-$ mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/raraiya' --gpus 0,1
+$ mi nodes --add gpu1 --kind ssh --host gpu-box --workdir '~/raraiya' --gpus 0,1
 $ mi nodes
-  gpu1       ssh    win11                ~/raraiya gpus=[0, 1]
+  gpu1       ssh    gpu-box                ~/raraiya gpus=[0, 1]
 * local      local  -
 ```
 
@@ -272,7 +272,7 @@ GPU スロットはロックファイルで占有されるため、二つの端�
 プレーンなフォルダを開けるのは意図的な設計である。「自分のプロジェクトに使う」ことの半分は、マニフェストが出来る前にファイルを読んで編集することだからである。
 
 ```bash
-mi serve -w ~/MI --allow-write      # start with one root and allow opening others
+mi serve -w ~/lab --allow-write      # start with one root and allow opening others
 ```
 
 実行中に開いたルートはプロセスの寿命の間保持される。`-w` は即座に利用可能なものを設定する。フォルダを開くには `--allow-write` が必要である。ファイル API の到達範囲を広げるためである。
@@ -293,7 +293,7 @@ $ mi serve --allow-write    # also plan, run, approve, ingest, curate
 `~/.config/systemd/user/mi-serve.service` は、ここで使われているデプロイ単位である。
 
 ```ini
-ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.168.100.101 --port 8110 --allow-write
+ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --port 8110 --allow-write
 ```
 
 `systemctl --user enable --now mi-serve.service`。ループバック外にバインドするサーバは、認証プロキシの後ろに置くべきである。ここでは Nginx Proxy Manager と Authentik（SSO）、そして Cloudflare Access の後ろに置いている。ブラウザ UI と API は同一オリジンを共有するため、`fetch("api/...")` に CORS は不要である。
@@ -308,7 +308,7 @@ ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.168.100.101 
   "params": {"model": "uma", "surface": "NiMo25_111", "at_frac": {"Ni": 0.75, "Mo": 0.25}},
   "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "uma"}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
-  "env": {"host": "win11", "git": "d3f387d"}
+  "env": {"host": "gpu-box", "git": "d3f387d"}
 }
 ```
 
@@ -352,7 +352,7 @@ mi promote <id> approved          # or rejected / running / done
 
 意図的な三つの制約がある。
 
-- **外挿しない。** 探索はデータが覆う領域の内側に留まる。ガウシアンプロセスはその外に情報を持たず、期待改善量は無知（大きな分散）を *報酬としてしまう*。そのため 98% Fe の提案は賢く見えるが無価値になる。既定のサンプラは観測ボックスで制限され、HER プラグインは既知の組成族の中でしか添加量を変えない。
+- **外挿しない。** 探索はデータが覆う領域の内側に留まる。ガウシアンプロセスはその外に情報を持たず、期待改善量は無知（大きな分散）を *報酬としてしまう*。そのため 98% Fe の提案は賢く見えるが無価値になる。既定のサンプラは観測ボックスで制限され、alpha プラグインは既知の組成族の中でしか添加量を変えない。
 - **予測は目的関数として扱う。** 最適値がゼロ（Sabatier 記述子）の場合、モデルは `|x|` に当てはめられる。そのため予測は最適からの距離であり、`dG_H=+0.25` ではなく `pred |dG_H|=0.25` と報告される。
 - **提案はレコードになれない。** スキーマが違う、ディレクトリが違う、コード経路が違う。エージェントは提案を自由に書けるが、結果は書けない。
 

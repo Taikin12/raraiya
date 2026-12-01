@@ -156,7 +156,7 @@ def cmd_workspace(args) -> int:
         ws = workspace_mod.load(_workspace_root(args))
     except manifest_mod.ManifestError as exc:
         print(f"{exc}", file=sys.stderr)
-        print("create one with: mi workspace init <dir> --name materials --members HER plating", file=sys.stderr)
+        print("create one with: mi workspace init <dir> --name materials --members alpha gamma", file=sys.stderr)
         return 1
     payload = {
         "workspace": ws.name,
@@ -1083,6 +1083,17 @@ def cmd_run(args) -> int:
     return 0
 
 
+def _from_objective(value: float, metric: str, plugin) -> float:
+    """Undo ``optimize.objective`` for display/persistence.
+
+    The GP is fitted on the minimisation objective, so a "max" metric comes back
+    negated. Reporting that raw number would tell the user the best candidate has
+    a *negative* ECSA (or retention), which is exactly the confusion the
+    max-direction fix was meant to remove.
+    """
+    return -value if plugin.better.get(metric, "abs") == "max" else value
+
+
 def cmd_approve(args) -> int:
     project = _project(args)
     stages = manifest_mod.order(project, [args.stage])
@@ -1125,7 +1136,8 @@ def _propose_multi(args, project, plugin, db) -> int:
     for cand in found:
         params = {k: v for k, v in cand.params.items() if not k.startswith("_")}
         description = plugin.describe(params) if hasattr(plugin, "describe") else str(params)
-        predicted = {m: round(v, 4) for m, v in cand.predicted.items()}
+        predicted = {m: round(_from_objective(v, m, plugin), 4)
+                     for m, v in cand.predicted.items()}
         prop = proposal_mod.Proposal(
             project=project.name,
             id=proposal_mod.make_id(params, "+".join(metrics)),
@@ -1156,7 +1168,8 @@ def _propose_multi(args, project, plugin, db) -> int:
             {"title": f"{' + '.join(metrics)}: " + (
                 plugin.describe({k: v for k, v in c.params.items() if not k.startswith("_")})
                 if hasattr(plugin, "describe") else str(c.params)),
-             "predicted": {**{m: round(v, 4) for m, v in c.predicted.items()},
+             "predicted": {**{m: round(_from_objective(v, m, plugin), 4)
+                              for m, v in c.predicted.items()},
                            "pareto": c.pareto}}
             for c in found
         ],
@@ -1204,25 +1217,27 @@ def cmd_propose(args) -> int:
         return 1
 
     label = plugin.better_label(metric)
-    # The GP is fitted on the *objective* (|x| when the best value is zero), so a
-    # prediction is a distance from the optimum, not a signed metric value.
-    # Saying so avoids reporting "+0.325 eV" for something that means "|dG|≈0.33".
-    target = f"|{metric}|" if plugin.better.get(metric, "abs") == "abs" else metric
+    # The GP is fitted on the *objective*: |x| when the best value is zero (so a
+    # prediction is a distance from the optimum, not a signed value), and -x for
+    # "max" (so the prediction must be flipped back before it is reported).
+    mode = plugin.better.get(metric, "abs")
+    target = f"|{metric}|" if mode == "abs" else metric
     out = []
     for cand in found:
         params = {k: v for k, v in cand.params.items() if not k.startswith("_")}
         description = plugin.describe(params) if hasattr(plugin, "describe") else str(params)
+        predicted_value = _from_objective(cand.predicted, metric, plugin)
         prop = proposal_mod.Proposal(
             project=project.name,
             id=proposal_mod.make_id(params, metric),
             title=f"{metric}: {description}",
             rationale=(
                 f"観測 {len(rows)} 点で GP (RBF, noise=1.5·sd) を学習。"
-                f"期待改善量 EI={cand.ei:.4f}、予測 {target} = {cand.predicted:.3f} ± {cand.sd:.3f}。"
+                f"期待改善量 EI={cand.ei:.4f}、予測 {target} = {predicted_value:.3f} ± {cand.sd:.3f}。"
                 "探索は測定済みの範囲内に限定（外挿しない）。"
             ),
             params=params,
-            predicted={metric: cand.predicted, "sd": cand.sd, "ei": cand.ei},
+            predicted={metric: predicted_value, "sd": cand.sd, "ei": cand.ei},
             metric=metric,
             kind="bo",
             proposed_by="mi propose",
@@ -1246,7 +1261,8 @@ def cmd_propose(args) -> int:
                     + (plugin.describe({k: v for k, v in c.params.items() if not k.startswith("_")}))
                     if hasattr(plugin, "describe")
                     else f"{metric}: {c.params}",
-                    "predicted": {metric: c.predicted, "sd": c.sd, "ei": c.ei},
+                    "predicted": {metric: _from_objective(c.predicted, metric, plugin),
+                                  "sd": c.sd, "ei": c.ei},
                 }
                 for c in found
             )

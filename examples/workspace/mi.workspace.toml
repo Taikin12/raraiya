@@ -1,7 +1,7 @@
 [workspace]
 name = "materials"
 members = [
-  "HER",
-  "permeation",
-  "plating",
+  "alpha",
+  "beta",
+  "gamma",
 ]

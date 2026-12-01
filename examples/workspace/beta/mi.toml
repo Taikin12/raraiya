@@ -1,11 +1,11 @@
-# plating — mi.toml
+# beta — mi.toml
 # See https://github.com/Taikin12/raraiya for the schema.
 
 [project]
-name = "plating"
+name = "beta"
 # Start with the generic plugin so `mi run` / `mi ingest` work immediately.
-# Once you need custom parsing, set plugin = "plating" and fill in
-# plugins/plating.py.
+# Once you need custom parsing, set plugin = "beta" and fill in
+# plugins/beta.py.
 plugin = "generic"
 result_dir = "runs"
 

@@ -466,7 +466,7 @@ export default function (pi: ExtensionAPI) {
   // ---------------------------------------------------------------- gate
 
   const COMPUTE_PATTERNS: Array<[RegExp, string]> = [
-    [/\bssh\s+\S*(win11|compute|gpu)\b/i, "ssh to the compute box"],
+    [/\bssh\s+\S*(gpu-box|compute|gpu)\b/i, "ssh to the compute box"],
     [/\bmicromamba\s+run\b/i, "micromamba environment"],
     [/\bpython[0-9.]*\s+scripts\/(screen|build_|place_|run_|analyze_)/i, "MI python script"],
     [/\bbash\s+scripts\/run_\w+\.sh/i, "MI run_*.sh script"],

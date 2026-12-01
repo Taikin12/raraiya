@@ -355,6 +355,13 @@ def propose_multi(plugin: Plugin, rows: list[dict], metrics: list[str], *, n: in
 
     rng = random.Random(seed)
     pool = plugin.candidates([u[2] for u in usable], samples, rng)
+    # A Pareto proposal is still a proposal: the same feasibility predicates that
+    # shape the single-objective pool apply here. Omitting them let a project
+    # that had declared "keep the coating Ni-based" receive multi-objective
+    # suggestions that broke that constraint.
+    constraints = list(getattr(plugin, "constraints", []) or [])
+    if constraints:
+        pool = [p for p in pool if feasible(p, constraints)]
 
     scored: list[ParetoProposal] = []
     for params in pool:

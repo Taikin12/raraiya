@@ -32,7 +32,7 @@ disables while its request is in flight.
 ## [0.9.3] - `mi workspace init` exists now, and the docs stopped lying
 
 `mi workspace` with no workspace file printed "create one with: mi workspace init
---name materials --members HER plating", and there was no such command. Added
+--name materials --members alpha beta", and there was no such command. Added
 `init` / `add` / `remove`; `init` discovers members from the mi.toml files
 already present, refuses to clobber without `--force`, and exits 2 without
 `--name`. The pre-existing `mi workspace <dir>` form still lists.

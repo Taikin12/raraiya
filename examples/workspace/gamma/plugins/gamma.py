@@ -1,4 +1,4 @@
-"""Parsing and validation for permeation.
+"""Parsing and validation for gamma.
 
 Two hooks matter:
 
@@ -13,8 +13,8 @@ from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
 
-class PermeationPlugin(Plugin):
-    name = "permeation"
+class GammaPlugin(Plugin):
+    name = "gamma"
 
     #: which direction is best for each metric: "abs" (|x| -> 0), "min", "max"
     better = {}
@@ -26,4 +26,4 @@ class PermeationPlugin(Plugin):
         return []
 
 
-PLUGIN = PermeationPlugin()
+PLUGIN = GammaPlugin()

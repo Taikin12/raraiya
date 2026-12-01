@@ -46,7 +46,7 @@ Pick whichever fits your machine. All three give the same server and the same
 
 ```bash
 docker compose up                    # the bundled example, read-only
-RARAIYA_ROOT=~/MI docker compose -f docker-compose.rw.yml up   # your folder, read/write
+RARAIYA_ROOT=~/lab docker compose -f docker-compose.rw.yml up   # your folder, read/write
 ```
 
 **pip**
@@ -97,7 +97,7 @@ mi collect                # build the index
 
 ```console
 $ mi status
-her  (/home/naoko/HER)
+her  (/home/naoko/alpha)
   stages: dft, place, screen, surfaces
   records: 228  metrics: 31  executions: 47
 
@@ -107,12 +107,12 @@ ok surfaces        0.5 min  軽量（推定 0 分）
 ok place           0.5 min  軽量（推定 0 分）
      $ micromamba run -n mlp python scripts/place_h.py
 ok screen         13.0 min  軽量（推定 13 分）
-     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
 total ≈ 14 min
 
 $ mi plan dft --items 4
 NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
-     $ ssh win11 cd '~/HER' && wsl.exe -d Ubuntu -- bash -lc 'bash scripts/run_dft.sh "…"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'bash scripts/run_dft.sh "…"'
 ```
 
 The `NO` is the whole design: the agent cannot run 240 minutes of DFT because
@@ -126,28 +126,28 @@ One project is a directory with `mi.toml`. Several are a **workspace**::
 # mi.workspace.toml
 [workspace]
 name = "materials"
-members = ["HER", "hydrogenEmbrittlement", "plating"]
+members = ["alpha", "beta", "gamma"]
 ```
 
 ```console
-$ mi workspace init ~/MI --name materials        # members found from mi.toml
-$ mi workspace add plating ~/MI                  # or add one by hand
+$ mi workspace init ~/lab --name materials        # members found from mi.toml
+$ mi workspace add gamma ~/lab                  # or add one by hand
 $ mi workspace
 materials  (/home/naoko/MI)
-  ok    HER                 plugin=her        stages=screen, dft
-  ok    hydrogen            plugin=generic    stages=md, fdm
-  FAIL  plating             no mi.toml found
+  ok    alpha                 plugin=her        stages=screen, dft
+  ok    beta            plugin=generic    stages=md, fdm
+  FAIL  gamma             no mi.toml found
 ```
 
 Members stay independent — no shared state, no inheritance — so each is still
-usable on its own. From the workspace root, `mi --member HER status` targets one.
+usable on its own. From the workspace root, `mi --member alpha status` targets one.
 
 ## Growing the ecosystem
 
 Three commands keep the barrier low:
 
 ```console
-$ mi new plating --plugin plating      # scaffold a project that already runs
+$ mi new gamma --plugin gamma      # scaffold a project that already runs
 $ mi plugins                          # what plugins exist, built-in and local
 ```
 
@@ -159,12 +159,12 @@ plugin when the parsing needs to be smarter than "one JSON file per result".
 A plugin is just a file:
 
 ```python
-# <project>/plugins/plating.py
+# <project>/plugins/gamma.py
 from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
 class PlatingPlugin(Plugin):
-    name = "plating"
+    name = "gamma"
     better = {"thickness_um": "max", "throw_ratio": "max"}
 
     def split(self, ctx: ExecContext) -> list[Record]:
@@ -176,7 +176,7 @@ class PlatingPlugin(Plugin):
 PLUGIN = PlatingPlugin()
 ```
 
-Set `plugin = "plating"` in `mi.toml` and it is picked up from `<project>/plugins`
+Set `plugin = "gamma"` in `mi.toml` and it is picked up from `<project>/plugins`
 without installing anything. A project plugin shadows a bundled one of the same
 name, so you can fork `her` locally instead of patching the harness.
 
@@ -274,9 +274,9 @@ Compute nodes live in `~/.mi-harness/compute_nodes.json`, because they belong to
 the person rather than the project (`MI_CONFIG_DIR` overrides the location):
 
 ```console
-$ mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/raraiya' --gpus 0,1
+$ mi nodes --add gpu1 --kind ssh --host gpu-box --workdir '~/raraiya' --gpus 0,1
 $ mi nodes
-  gpu1       ssh    win11                ~/raraiya gpus=[0, 1]
+  gpu1       ssh    gpu-box                ~/raraiya gpus=[0, 1]
 * local      local  -
 ```
 
@@ -322,7 +322,7 @@ Opening a plain folder is deliberate: half of "use this for my project" is
 reading and editing files before a manifest exists.
 
 ```bash
-mi serve -w ~/MI --allow-write      # start with one root and allow opening others
+mi serve -w ~/lab --allow-write      # start with one root and allow opening others
 ```
 
 Roots opened at runtime are kept for the life of the process; `-w` sets the ones
@@ -354,7 +354,7 @@ watchdog anomalies, agent diagnoses and recoveries after a restart.
 `~/.config/systemd/user/mi-serve.service` is the deployment used here:
 
 ```ini
-ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.168.100.101 --port 8110 --allow-write
+ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --port 8110 --allow-write
 ```
 
 `systemctl --user enable --now mi-serve.service`. A server bound beyond loopback
@@ -372,7 +372,7 @@ origin, so `fetch("api/...")` needs no CORS.
   "params": {"model": "uma", "surface": "NiMo25_111", "at_frac": {"Ni": 0.75, "Mo": 0.25}},
   "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "uma"}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
-  "env": {"host": "win11", "git": "d3f387d"}
+  "env": {"host": "gpu-box", "git": "d3f387d"}
 }
 ```
 
@@ -428,7 +428,7 @@ Three deliberate limits:
 - **No extrapolation.** The search stays inside the region the data covers. A GP
   has no information outside it, and expected improvement *rewards* that
   ignorance (large variance) — so proposing 98% Fe would look clever and be
-  useless. The default sampler is bounded by the observed box; the HER plugin
+  useless. The default sampler is bounded by the observed box; the alpha plugin
   only moves dopant fractions within measured families.
 - **Predictions are objectives.** When the best value is zero (a Sabatier
   descriptor), the model is fitted on `|x|`, so a prediction is a distance from

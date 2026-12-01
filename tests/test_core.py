@@ -32,7 +32,7 @@ def test_manifest_loads(project):
     assert project.name == "her"
     assert project.plugin == "her"
     assert set(project.stages) == {"surfaces", "place", "screen", "dft"}
-    assert project.stages["screen"].target == "win11"
+    assert project.stages["screen"].target == "gpu-box"
     assert project.stages["dft"].heavy is True
 
 
@@ -72,8 +72,8 @@ def test_local_argv_is_split(project):
 
 def test_ssh_argv_keeps_nested_quotes(project):
     stage = project.stage("screen")
-    argv = runner.build_argv(project, stage, project.targets["win11"], {"targets": ["Ni_111", "Pt_111"]})
-    assert argv[0] == "ssh" and argv[1] == "win11"
+    argv = runner.build_argv(project, stage, project.targets["gpu-box"], {"targets": ["Ni_111", "Pt_111"]})
+    assert argv[0] == "ssh" and argv[1] == "gpu-box"
     remote = argv[2]
     assert "cd" in remote and "wsl.exe -d Ubuntu -- bash -lc" in remote
     assert '--targets "Ni_111 Pt_111"' in remote
@@ -475,3 +475,76 @@ def test_launch_failure_is_recorded_not_raised(tmp_path, monkeypatch):
     assert data["status"] == "failed"
     assert data["reason"].startswith("launch_failed:")
     assert data["node"] == "nowhere"
+
+
+def _write_max_score_project(root: Path) -> None:
+    """A project whose only metric is maximised, with six encodable records."""
+    (root / "plugins").mkdir(parents=True)
+    (root / "mi.toml").write_text(
+        "[project]\nname='mx'\nplugin='mx_toy'\nresult_dir='runs'\n"
+        "[targets.local]\nkind='local'\n[stages.screen]\ncmd='true'\n"
+    )
+    (root / "plugins" / "mx_toy.py").write_text(
+        "from mi.plugin import Plugin\n"
+        "class P(Plugin):\n"
+        "    name='mx_toy'\n"
+        "    better={'score':'max'}\n"
+        "    def features(self, params):\n"
+        "        return [float(params['x'])] if 'x' in params else None\n"
+        "PLUGIN=P()\n"
+    )
+    from mi.record import write_record
+    for i in range(1, 7):
+        rec = Record(project="mx", record=f"screen/c{i}", stage="screen",
+                     params={"x": float(i)},
+                     metrics=[Metric("score", float(i * 10))],
+                     exec_id="seed")
+        write_record(root / "runs" / "screen" / "seed" / f"c{i}", rec)
+
+
+def test_cli_propose_reports_a_max_metric_in_metric_space(tmp_path, monkeypatch, capsys):
+    """The GP minimises -score, so the reported prediction must be flipped back.
+
+    Reporting the objective-space number would tell the user the best candidate
+    has a negative score — the same failure the max-direction fix removed from
+    the acquisition itself.
+    """
+    from mi import cli
+    root = tmp_path / "mx"
+    root.mkdir()
+    _write_max_score_project(root)
+    monkeypatch.setenv("MI_PROJECT", str(root))
+    cli.main(["-C", str(root), "collect"])
+    capsys.readouterr()
+    rc = cli.main(["-C", str(root), "--json", "propose", "--metric", "score", "--n", "2"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["proposals"]
+    for prop in data["proposals"]:
+        assert prop["predicted"]["score"] > 0, prop
+
+
+def test_cli_propose_multi_uses_all_objectives(tmp_path, monkeypatch, capsys):
+    from mi import cli
+    root = tmp_path / "mx"
+    root.mkdir()
+    _write_max_score_project(root)
+    # a second maximised metric to make a real Pareto problem
+    from mi.record import write_record, Record, Metric
+    for i in range(1, 7):
+        rec = Record(project="mx", record=f"screen/c{i}", stage="screen",
+                     params={"x": float(i)},
+                     metrics=[Metric("score", float(i * 10)), Metric("area", float(70 - i * 5))],
+                     exec_id="seed")
+        write_record(root / "runs" / "screen" / "seed" / f"c{i}", rec)
+    monkeypatch.setenv("MI_PROJECT", str(root))
+    cli.main(["-C", str(root), "collect"])
+    capsys.readouterr()
+    rc = cli.main(["-C", str(root), "--json", "propose",
+                   "--objectives", "score,area", "--n", "2"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["metrics"] == ["score", "area"]
+    for prop in data["proposals"]:
+        assert prop["predicted"]["score"] > 0
+        assert prop["predicted"]["area"] > 0

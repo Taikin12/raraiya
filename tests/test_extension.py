@@ -67,7 +67,7 @@ def test_extension_registers_tools_and_gate(built):
         "const ctx = { cwd: process.cwd(), ui: { confirm: async () => false, notify: () => {}, setStatus: () => {} } };\n"
         "ext(pi);\n"
         "const blocked = await handlers.tool_call({ toolName: 'bash',\n"
-        "  input: { command: 'ssh win11 micromamba run -n mlp python scripts/screen_batch.py' } }, ctx);\n"
+        "  input: { command: 'ssh gpu-box micromamba run -n mlp python scripts/screen_batch.py' } }, ctx);\n"
         "const passthrough = await handlers.tool_call({ toolName: 'bash', input: { command: 'ls' } }, ctx);\n"
         "console.log(JSON.stringify({\n"
         "  tools: tools.map((t) => t.name),\n"

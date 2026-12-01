@@ -1,11 +1,11 @@
-# HER — mi.toml
+# gamma — mi.toml
 # See https://github.com/Taikin12/raraiya for the schema.
 
 [project]
-name = "HER"
+name = "gamma"
 # Start with the generic plugin so `mi run` / `mi ingest` work immediately.
-# Once you need custom parsing, set plugin = "her" and fill in
-# plugins/her.py.
+# Once you need custom parsing, set plugin = "gamma" and fill in
+# plugins/gamma.py.
 plugin = "generic"
 result_dir = "runs"
 

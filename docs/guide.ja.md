@@ -394,7 +394,7 @@ NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
 ### ノードの追加
 
 ```bash
-mi nodes --add gpu1 --kind ssh --host win11 --workdir '~/raraiya' --gpus 0,1
+mi nodes --add gpu1 --kind ssh --host gpu-box --workdir '~/raraiya' --gpus 0,1
 ```
 
 ```bash
@@ -402,7 +402,7 @@ mi nodes
 ```
 
 ```
-  gpu1       ssh    win11                ~/raraiya gpus=[0, 1]
+  gpu1       ssh    gpu-box                ~/raraiya gpus=[0, 1]
 * local      local  -
 ```
 

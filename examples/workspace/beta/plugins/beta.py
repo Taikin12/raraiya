@@ -1,4 +1,4 @@
-"""Parsing and validation for plating.
+"""Parsing and validation for beta.
 
 Two hooks matter:
 
@@ -13,8 +13,8 @@ from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
 
-class PlatingPlugin(Plugin):
-    name = "plating"
+class BetaPlugin(Plugin):
+    name = "beta"
 
     #: which direction is best for each metric: "abs" (|x| -> 0), "min", "max"
     better = {}
@@ -26,4 +26,4 @@ class PlatingPlugin(Plugin):
         return []
 
 
-PLUGIN = PlatingPlugin()
+PLUGIN = BetaPlugin()

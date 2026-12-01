@@ -1,12 +1,12 @@
 {
   "schema": "mi.result/1",
-  "project": "HER",
+  "project": "alpha",
   "record": "run/example",
   "stage": "run",
   "exec": "import",
   "status": "ok",
   "params": {
-    "source": "/home/taikin/mi-harness/examples/workspace/HER/out/example.json"
+    "source": "examples/workspace/alpha/out/example.json"
   },
   "metrics": [
     {

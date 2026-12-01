@@ -23,11 +23,11 @@ def test_missing_file_means_local_only(registry):
 
 
 def test_write_and_reload(registry):
-    gpu = nodes.Node(name="gpu1", kind="ssh", host="win11", workdir="~/run", gpus=(0, 1))
+    gpu = nodes.Node(name="gpu1", kind="ssh", host="gpu-box", workdir="~/run", gpus=(0, 1))
     nodes.write({"local": nodes.Node(name="local"), "gpu1": gpu}, default="gpu1")
     loaded = nodes.load()
     assert set(loaded) == {"local", "gpu1"}
-    assert loaded["gpu1"].host == "win11"
+    assert loaded["gpu1"].host == "gpu-box"
     assert loaded["gpu1"].gpus == (0, 1)
     assert nodes.default_node() == "gpu1"
 

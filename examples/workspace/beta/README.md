@@ -1,4 +1,4 @@
-# plating
+# beta
 
 A Raraiya project. Start by reading `mi.toml`, then:
 
@@ -11,5 +11,5 @@ mi records
 mi report --out note.md
 ```
 
-Edit `plugins/plating.py` to control how native output becomes records and what
-counts as a plausible value, then set `plugin = "plating"` in `mi.toml`.
+Edit `plugins/beta.py` to control how native output becomes records and what
+counts as a plausible value, then set `plugin = "beta"` in `mi.toml`.

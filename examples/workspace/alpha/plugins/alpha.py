@@ -1,4 +1,4 @@
-"""Parsing and validation for HER.
+"""Parsing and validation for alpha.
 
 Two hooks matter:
 
@@ -13,7 +13,7 @@ from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
 
-class HerPlugin(Plugin):
+class AlphaPlugin(Plugin):
     name = "her"
 
     #: which direction is best for each metric: "abs" (|x| -> 0), "min", "max"
@@ -26,4 +26,4 @@ class HerPlugin(Plugin):
         return []
 
 
-PLUGIN = HerPlugin()
+PLUGIN = AlphaPlugin()

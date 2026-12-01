@@ -63,6 +63,16 @@ class Plugin:
     #: materials that are literature benchmarks, not screening candidates
     references: set[str] = set()
 
+    #: CSV column aliases this project accepts: canonical -> (spellings...).
+    #: A generic harness has no business knowing what a particular instrument
+    #: writes in its header row.
+    aliases: dict[str, tuple[str, ...]] = {}
+
+    #: Canonical columns that describe a sample rather than measure it. They go
+    #: into the record's params, not its metrics, so the optimiser never tries
+    #: to regress on a string.
+    descriptive: set[str] = set()
+
     #: physical bounds per metric, used by ``mi curate`` as defaults.
     #: CLI ``--bounds`` overrides these.  A value outside the range is dropped
     #: from the curated output but kept in the report — same rule as always.

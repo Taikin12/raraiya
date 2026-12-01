@@ -1,6 +1,6 @@
 """Mixed search-space encoder for Bayesian optimisation.
 
-A real project (a plating-bath search, say) does not have a single ``x`` knob.
+A real project (a gamma-bath search, say) does not have a single ``x`` knob.
 It has continuous concentrations (sometimes on a log scale), ratios between
 concentrations, categorical choices (which complexing agent?), and integer
 knobs (number of pulses, a grid level). The GP in ``mi.optimize`` needs a flat

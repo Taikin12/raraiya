@@ -371,3 +371,25 @@ def test_explicit_constraints_override_the_plugin_default():
     found = optimize.propose(_Bounded(), rows, "y", n=3, samples=300,
                              constraints=[lambda p: p["x"] < 0.9])
     assert any(p.params["x"] >= 0.4 for p in found), [p.params for p in found]
+
+
+def test_propose_multi_respects_plugin_constraints():
+    """The Pareto path is still a proposal path; it must honour the same rule.
+
+    ``propose()`` filtered by the plugin's constraints but ``propose_multi()``
+    did not, so a project that declared "keep the coating Ni-based" could be
+    handed Pareto suggestions that broke it.
+    """
+
+    class _Bounded(_Square):
+        better = {"y": "max", "z": "max"}
+        constraints = [lambda p: p["x"] < 0.4]
+
+    rows = []
+    for i in range(12):
+        x = (i + 0.5) / 12
+        rows.append({"params": {"x": x}, "values": {"y": x, "z": 1.0 - x},
+                     "sd": None})
+    found = optimize.propose_multi(_Bounded(), rows, ["y", "z"], n=4, samples=400)
+    assert found
+    assert all(p.params["x"] < 0.4 for p in found), [p.params for p in found]

@@ -10,7 +10,7 @@ address is not something to commit.
     "local": { "kind": "local" },
     "gpu1": {
       "kind": "ssh",
-      "host": "win11",
+      "host": "gpu-box",
       "workdir": "~/raraiya-run",
       "gpus": [0, 1],
       "rsync_excludes": [".git", ".venv", "node_modules", "execs"]

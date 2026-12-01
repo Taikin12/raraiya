@@ -9,7 +9,7 @@ A workspace is a directory containing ``mi.workspace.toml``::
 
     [workspace]
     name = "materials"
-    members = ["HER", "hydrogenEmbrittlement", "plating"]
+    members = ["alpha", "hydrogenEmbrittlement", "gamma"]
 
 Members are directories with their own ``mi.toml``. They stay independent — no
 shared state, no ordering, no inheritance — so a project can be used on its own
@@ -112,7 +112,7 @@ def add_member(root: Path, name: str) -> Path:
     if not (candidate / "mi.toml").is_file():
         raise ManifestError(f"{candidate}/mi.toml not found")
     # Two members with the same [project] name would make every lookup
-    # ambiguous (which HER?), so refuse rather than pick one silently.
+    # ambiguous (which alpha?), so refuse rather than pick one silently.
     try:
         incoming = manifest.load(candidate)
     except ManifestError as exc:

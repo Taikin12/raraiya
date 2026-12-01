@@ -1,12 +1,12 @@
 {
   "schema": "mi.result/1",
-  "project": "permeation",
+  "project": "beta",
   "record": "run/example",
   "stage": "run",
   "exec": "import",
   "status": "ok",
   "params": {
-    "source": "/home/taikin/mi-harness/examples/workspace/permeation/out/example.json"
+    "source": "examples/workspace/beta/out/example.json"
   },
   "metrics": [
     {

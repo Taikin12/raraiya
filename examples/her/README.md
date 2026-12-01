@@ -20,5 +20,5 @@ committed in real projects; here it is a fixture so the tests have something to
 read.
 
 `mi.toml` mirrors the real HER stages. `screen` and `dft` target an ssh host
-called `win11`; nothing runs unless you invoke `mi run` (and for `dft`, approve
+called `gpu-box`; nothing runs unless you invoke `mi run` (and for `dft`, approve
 first).

@@ -1,12 +1,12 @@
 {
   "schema": "mi.result/1",
-  "project": "plating",
+  "project": "gamma",
   "record": "run/example",
   "stage": "run",
   "exec": "import",
   "status": "ok",
   "params": {
-    "source": "/home/taikin/mi-harness/examples/workspace/plating/out/example.json"
+    "source": "examples/workspace/gamma/out/example.json"
   },
   "metrics": [
     {

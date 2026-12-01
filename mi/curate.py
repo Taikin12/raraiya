@@ -43,7 +43,7 @@ UNIT_FACTORS: dict[tuple[str, str], float] = {
     ("nm", "um"): 1e-3,
     ("um", "nm"): 1e3,
     ("%", "%"): 1.0,
-    # -- plating / electrochemistry (Ni-alloy HER, Devanathan-Stachurski, ...) --
+    # -- electrochemistry (overpotential, current density, leaching) --
     ("mV", "mV"): 1.0,
     ("V", "V"): 1.0,
     ("mV", "V"): 1e-3,
@@ -75,32 +75,6 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "Ea": ("Ea", "E_a", "activation_energy", "Ea_eV"),
     "D": ("D", "D_m2_per_s", "diffusivity", "diffusion_coefficient"),
     "sample": ("sample", "name", "id", "label", "system", "material"),
-    # -- plating HER (Ni-alloy electrodes, NiCo/NiMo, Devanathan-Stachurski) --
-    "eta10_mV": ("eta10_mV", "eta10", "η10", "eta_10", "overpotential_10",
-                 "eta10mv", "eta_at_10", "overpotential_at_10"),
-    "eta100_mV": ("eta100_mV", "eta100", "η100", "eta_100", "overpotential_100",
-                  "eta100mv", "eta_at_100", "overpotential_at_100"),
-    "tafel_mV_dec": ("tafel_mV_dec", "tafel", "tafel_slope", "b_mV_dec",
-                     "tafelmvdec", "tafel_slope_mV_dec", "b"),
-    "ecsa_cm2": ("ecsa_cm2", "ecsa", "ECSA", "ecsa_cm_2",
-                 "electrochemically_active_surface_area"),
-    "r_factor": ("r_factor", "roughness", "roughness_factor", "rf",
-                 "roughnessfactor"),
-    "delta_eta_mV": ("delta_eta_mV", "d_eta", "delta_eta", "Δη",
-                     "deltaetamv", "eta_shift", "delta_overpotential"),
-    "retention": ("retention", "retention_pct", "耐久保持率", "retention_fraction",
-                  "stability_retention"),
-    "leach_Mo_ppb": ("leach_Mo_ppb", "leach", "mo_leach", "leach_mo",
-                     "leachmo", "mo_leach_ppb", "leach_ppb"),
-    "thickness_um": ("thickness_um", "thickness", "thickness_µm", "膜厚",
-                     "thicknessum", "film_thickness", "d_um"),
-    "phase": ("phase", "crystal_phase", "struct_phase"),
-    "film_comp": ("film_comp", "composition", "at_pct", "film_composition",
-                  "filmcomp", "atomic_pct"),
-    "j_intr": ("j_intr", "j_intrinsic", "j@eta100", "j_eta100",
-               "intrinsic_current_density", "jintr"),
-    "i0": ("i0", "i_0", "exchange_current", "exchange_current_density",
-           "j0", "i0_mA_cm2"),
 }
 
 #: Matching is case-insensitive and ignores surrounding whitespace, because a CSV
@@ -112,12 +86,11 @@ CANONICAL = {
     for alias in aliases
 }
 
-#: Columns that describe a sample rather than measure it. A coating's phase
-#: ("fcc") and composition ("Ni80Mo20") are diagnostics: they belong in the
-#: record's params, and deliberately not in metrics, because the optimiser reads
-#: metrics and would otherwise try to regress on a string. Treating them as
-#: numbers made every real plating row produce two "数値として読めない" issues.
-DESCRIPTIVE: frozenset[str] = frozenset({"phase", "film_comp"})
+#: Columns that describe a sample rather than measure it, so they belong in the
+#: record's params and not its metrics (the optimiser reads metrics and would try
+#: to regress on a string). Empty here on purpose: which columns are descriptive
+#: is project knowledge, supplied by ``Plugin.descriptive``.
+DESCRIPTIVE: frozenset[str] = frozenset()
 
 
 class CurateError(RuntimeError):
@@ -218,18 +191,32 @@ def read_csv(path: Path) -> tuple[list[str], list[list[str]]]:
     return header, body
 
 
-def canonical_columns(header: list[str]) -> dict[str, str]:
-    """original column -> canonical name, using the alias table."""
+def canonical_columns(header: list[str], extra: dict[str, tuple[str, ...]] | None = None) -> dict[str, str]:
+    """original column -> canonical name, using the alias table.
+
+    ``extra`` is a project's own alias map (``Plugin.aliases``); it is merged
+    over the built-in table so a project can name its columns whatever its
+    instruments emit without teaching the harness that vocabulary. Column names
+    are project knowledge: a CSV header is one of the most specific things a
+    project has, and none of it belongs in a generic harness.
+    """
+    table = dict(CANONICAL)
+    for name, aliases in (extra or {}).items():
+        # The canonical name always matches itself; a plugin should not have to
+        # repeat it in its own alias tuple to be usable.
+        table[name.strip().lower()] = name
+        for alias in aliases:
+            table[alias.strip().lower()] = name
     out = {}
     for column in header:
         key = column.strip().lower().replace(" ", "_")
-        if key in CANONICAL:
-            out[column] = CANONICAL[key]
+        if key in table:
+            out[column] = table[key]
             continue
         # "dG_H *" and "dG_H" both mean the same column; try without separators.
         # Parentheses are also stripped so "Eta10 (mV)" matches "eta10mV".
         squashed = key.replace("_", "").replace("-", "").replace("(", "").replace(")", "")
-        for alias, name in CANONICAL.items():
+        for alias, name in table.items():
             if alias.replace("_", "").replace("-", "").replace("(", "").replace(")", "") == squashed:
                 out[column] = name
                 break
@@ -241,7 +228,13 @@ def canonical_columns(header: list[str]) -> dict[str, str]:
 def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = None,
            bounds: dict[str, tuple[float, float]] | None = None) -> tuple[list[CuratedRow], Report]:
     header, body = read_csv(path)
-    mapping = canonical_columns(header)
+    project_aliases = dict(getattr(plugin, "aliases", None) or {})
+    descriptive = frozenset(getattr(plugin, "descriptive", None) or DESCRIPTIVE) | DESCRIPTIVE
+    # A descriptive column still has to be recognised as a column, or it never
+    # reaches the loop that files it under params.
+    for name in descriptive:
+        project_aliases.setdefault(name, (name,))
+    mapping = canonical_columns(header, project_aliases)
     if not mapping:
         raise CurateError(
             f"{path}: no recognisable columns. Known names: "
@@ -274,7 +267,7 @@ def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = Non
                 label = cell.strip()
                 continue
 
-            if canonical in DESCRIPTIVE:
+            if canonical in descriptive:
                 text = cell.strip()
                 if text:
                     params[canonical] = text
