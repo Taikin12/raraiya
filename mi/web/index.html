@@ -304,18 +304,23 @@
         <div class="run-result" id="run-plan-result" aria-live="polite"></div>
       </section>
 
-      <section class="run-section" aria-labelledby="run-approve-h">
-        <h2 id="run-approve-h">承認</h2>
+      <details class="run-section">
+        <summary id="run-approve-h">承認</summary>
+        
+        
         <div class="run-controls">
           <label class="field"><span>ステージ名</span><input id="approve-stage" type="text" placeholder="例: screen" /></label>
           <label class="field"><span>分</span><input id="approve-minutes" type="number" min="1" value="30" /></label>
           <button class="btn primary" type="button" id="approve-btn">承認</button>
         </div>
         <div class="run-result" id="run-approve-result" aria-live="polite"></div>
-      </section>
+      
+      </details>
 
-      <section class="run-section" aria-labelledby="run-data-h">
-        <h2 id="run-data-h">データ</h2>
+      <details class="run-section">
+        <summary id="run-data-h">データ</summary>
+        
+        
         <div class="run-controls">
           <label class="field"><span>CSV パス</span><input id="data-source" type="text" placeholder="例: runs/screen.csv" /></label>
           <button class="btn" type="button" id="data-ingest-btn">取り込み</button>
@@ -328,10 +333,13 @@
           <button class="btn" type="button" id="cite-btn">解決</button>
         </div>
         <div class="run-result" id="run-cite-result" aria-live="polite"></div>
-      </section>
+      
+      </details>
 
-      <section class="run-section" aria-labelledby="run-newproj-h">
-        <h2 id="run-newproj-h">プロジェクト作成</h2>
+      <details class="run-section">
+        <summary id="run-newproj-h">プロジェクト作成</summary>
+        
+        
         <div class="run-controls">
           <label class="field"><span>名前</span><input id="newproj-name" type="text" required /></label>
           <label class="field"><span>ディレクトリ</span><input id="newproj-path" type="text" placeholder="省略時は名前と同じ" /></label>
@@ -339,10 +347,13 @@
           <button class="btn primary" type="button" id="newproj-btn">作成</button>
         </div>
         <div class="run-result" id="run-newproj-result" aria-live="polite"></div>
-      </section>
+      
+      </details>
 
-      <section class="run-section" aria-labelledby="run-nodes-h">
-        <h2 id="run-nodes-h">ノード</h2>
+      <details class="run-section">
+        <summary id="run-nodes-h">ノード</summary>
+        
+        
         <div class="table-wrap">
           <table id="run-nodes-table">
             <caption class="dim small">実行ノード一覧</caption>
@@ -350,7 +361,8 @@
             <tbody aria-live="polite"></tbody>
           </table>
         </div>
-      </section>
+      
+      </details>
     </div>
 
     <!-- monitoring -->
