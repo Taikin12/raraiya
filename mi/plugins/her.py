@@ -3,7 +3,7 @@
 Native output is ``mlp/screening[_oh|_h2o]/<model>__<surface>.json`` — one file
 per (model, surface, adsorbate), containing every adsorption site. The record
 grain is one file, because that is the unit a human reasons about ("what is
-dG_H* on NiMo25?").
+dG_H* on NiFe25?").
 
 Two kinds of numbered knowledge live here rather than in the harness:
 
@@ -190,7 +190,7 @@ class HERPlugin(Plugin):
 
     @staticmethod
     def group_key(params: dict) -> str | None:
-        """Strip the ensemble seed: ``NiMo25s3_111`` and ``NiMo25s0_111`` are
+        """Strip the ensemble seed: ``NiFe25s3_111`` and ``NiFe25s0_111`` are
         replicates of the same random solid solution, and the spread between
         them *is* the uncertainty (HER/NOTES.md warns about exactly this)."""
         surface = str(params.get("surface") or "")

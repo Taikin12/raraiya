@@ -7,7 +7,7 @@ dependency-free install matters more than speed.
 The optimiser is generic. **What** to propose and **how to encode** it is the
 plugin's job: ``features()`` turns a parameter dict into a vector and
 ``candidates()`` proposes parameter dicts inside the region the data covers.
-This keeps "NiCo25 means 25 at% Co on an fcc (111) slab" out of the harness.
+This keeps "NiCu25 means 25 at% Co on an fcc (111) slab" out of the harness.
 """
 
 from __future__ import annotations

@@ -1,0 +1,72 @@
+{
+  "schema": "mi.result/1",
+  "project": "screening",
+  "record": "screen/model-a/Co_111/H",
+  "stage": "screen",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "model": "model-a",
+    "surface": "Co_111",
+    "adsorbate": "H",
+    "facet": 111,
+    "at_frac": {
+      "Co": 1.0
+    }
+  },
+  "metrics": [
+    {
+      "name": "dE_H",
+      "value": -0.516,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "fcc"
+    },
+    {
+      "name": "dG_H",
+      "value": -0.276,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "fcc"
+    },
+    {
+      "name": "dG_H_p10",
+      "value": -0.27540000000000003,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p50",
+      "value": -0.273,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_H_p90",
+      "value": -0.2706,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "n_sites_scored",
+      "value": 2.0,
+      "unit": "count",
+      "method": "model-a"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "model-a__Co_111.json",
+      "path": "mlp/screening/model-a__Co_111.json",
+      "sha256": "a7ba9499fe202dcb34aad08b9c31e9dd1ad229c72190c78dec195b17a20aa528"
+    }
+  ],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest",
+    "exec": "import"
+  }
+}

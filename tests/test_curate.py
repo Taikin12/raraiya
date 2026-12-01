@@ -19,7 +19,7 @@ def write_csv(path, header, rows):
 def test_reads_aliased_columns(tmp_path):
     path = write_csv(tmp_path / "a.csv",
                      ["sample", "dG_H*", "dG_OH*"],
-                     [["Ni", "-0.28", "0.06"], ["NiCo25", "-0.29", "-0.18"]])
+                     [["Ni", "-0.28", "0.06"], ["NiCu25", "-0.29", "-0.18"]])
     rows, report = curate.curate(path)
     assert len(rows) == 2
     assert rows[0].label == "Ni"

@@ -143,9 +143,13 @@ DEFAULT_BOUNDS: dict[str, tuple[float, float]] = {
 
 
 def bounds_for(plugin) -> dict[str, tuple[float, float]]:
-    """Use the project's own rules when the plugin exposes them."""
-    from .plugins.her import BOUNDS  # local import: only HER defines ranges today
-    return dict(BOUNDS) if getattr(plugin, "name", "") == "her" else dict(DEFAULT_BOUNDS)
+    """Plausible ranges for a metric: the plugin's, over the generic defaults.
+
+    The harness used to hard-code one plugin's ranges by name, which meant the
+    default rules silently differed depending on which example was loaded.
+    """
+    declared = dict(getattr(plugin, "bounds", None) or {})
+    return {**DEFAULT_BOUNDS, **declared}
 
 
 # ---------------------------------------------------------------- diagnosis

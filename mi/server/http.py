@@ -769,13 +769,7 @@ class App:
             return {"error": f"no such file: {source}"}
 
         plugin = load_plugin(project.plugin)
-        bounds = None
-        if plugin.name == "her":
-            try:
-                from ..plugins.her import BOUNDS
-                bounds = dict(BOUNDS)
-            except ImportError:
-                bounds = None
+        bounds = dict(getattr(plugin, "bounds", None) or {}) or None
         raw_bounds = payload.get("bounds") or []
         if raw_bounds:
             bounds = {}

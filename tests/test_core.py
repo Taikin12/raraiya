@@ -7,7 +7,7 @@ from mi import manifest, policy, registry, report, runner
 from mi.plugin import ExecContext, load as load_plugin
 from mi.record import Record, RecordError, Metric, digest, slug, validate
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "her"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "screening"
 
 
 @pytest.fixture()
@@ -29,7 +29,7 @@ def writable_project(tmp_path):
 # ---------------------------------------------------------------- manifest
 
 def test_manifest_loads(project):
-    assert project.name == "her"
+    assert project.name == "screening"
     assert project.plugin == "her"
     assert set(project.stages) == {"surfaces", "place", "screen", "dft"}
     assert project.stages["screen"].target == "gpu-box"
@@ -129,8 +129,8 @@ def test_expired_approval_rejected(project, tmp_path, monkeypatch):
 
 def test_fingerprint_is_deterministic_and_param_sensitive(project):
     stage = project.stage("screen")
-    a = runner.fingerprint(project, stage, {"model": "uma"}, [])
-    b = runner.fingerprint(project, stage, {"model": "uma"}, [])
+    a = runner.fingerprint(project, stage, {"model": "model-a"}, [])
+    b = runner.fingerprint(project, stage, {"model": "model-a"}, [])
     c = runner.fingerprint(project, stage, {"model": "orb"}, [])
     assert a == b and a != c
 
@@ -188,16 +188,16 @@ def test_her_split(project):
     oh = [r for r in records if r.params["adsorbate"] == "OH"]
     assert len(h) == 5 and len(oh) == 4
     by_surface = {r.params["surface"]: r for r in h}
-    nimo = by_surface["NiMo25_111"]
-    assert nimo.params["at_frac"] == {"Ni": 0.75, "Mo": 0.25}
-    names = {m.name for m in nimo.metrics}
+    alloy = by_surface["NiFe25_111"]
+    assert alloy.params["at_frac"] == {"Ni": 0.75, "Fe": 0.25}
+    names = {m.name for m in alloy.metrics}
     assert {"dE_H", "dG_H", "dG_H_p50", "n_sites_scored"} <= names
 
 
 def test_her_rejects_collapsed_slab(project):
     plugin = load_plugin("her")
     bad = Record(
-        project="her", record="screen/uma/Fe_110/H",
+        project="screening", record="screen/model-a/Fe_110/H",
         metrics=[Metric("dG_H", -7.6, "eV")],
     )
     with pytest.raises(RecordError, match="outside plausible range"):
@@ -206,7 +206,7 @@ def test_her_rejects_collapsed_slab(project):
 
 def test_her_good_record_passes(project):
     plugin = load_plugin("her")
-    good = Record(project="her", record="screen/uma/Ni_111/H", metrics=[Metric("dG_H", -0.28, "eV")])
+    good = Record(project="screening", record="screen/model-a/Ni_111/H", metrics=[Metric("dG_H", -0.28, "eV")])
     assert plugin.validate(good) == []
 
 
@@ -217,8 +217,8 @@ def test_her_rank_direction():
 
 def test_her_marks_references(project):
     plugin = load_plugin("her")
-    pt = Record(project="her", record="r", params={"surface": "Pt_111"}, metrics=[Metric("dG_H", -0.09)])
-    ni = Record(project="her", record="r", params={"surface": "Ni_111"}, metrics=[Metric("dG_H", -0.28)])
+    pt = Record(project="screening", record="r", params={"surface": "Pt_111"}, metrics=[Metric("dG_H", -0.09)])
+    ni = Record(project="screening", record="r", params={"surface": "Ni_111"}, metrics=[Metric("dG_H", -0.28)])
     assert plugin.is_reference(pt) and not plugin.is_reference(ni)
 
 
@@ -229,9 +229,9 @@ def test_collect_and_query(project, tmp_path):
     plugin = load_plugin("her")
     result = registry.collect(project.root, project.result_dir, db)
     assert result["records"] == 9
-    rows = registry.series(db, "dG_H", "her")
+    rows = registry.series(db, "dG_H", "screening")
     assert len(rows) == 5
-    assert len(registry.series(db, "dG_OH", "her")) == 4
+    assert len(registry.series(db, "dG_OH", "screening")) == 4
     assert all("value" in r for r in rows)
 
 
@@ -247,8 +247,8 @@ def test_collect_is_idempotent(project, tmp_path):
 def test_record_detail(project, tmp_path):
     db = registry.connect(tmp_path / "index.sqlite")
     registry.collect(project.root, project.result_dir, db)
-    detail = registry.record_detail(db, "screen/uma/NiMo25_111/H")
-    assert detail["params"]["at_frac"]["Mo"] == 0.25
+    detail = registry.record_detail(db, "screen/model-a/NiFe25_111/H")
+    assert detail["params"]["at_frac"]["Fe"] == 0.25
     assert {m["name"] for m in detail["metrics"]} >= {"dG_H"}
 
 
@@ -258,7 +258,7 @@ def test_report_numbers_come_from_records(project, tmp_path):
     db = registry.connect(tmp_path / "index.sqlite")
     registry.collect(project.root, project.result_dir, db)
     plugin = load_plugin("her")
-    rows = registry.series(db, "dG_H", "her")
+    rows = registry.series(db, "dG_H", "screening")
     note = report.make_note(project, plugin, "HER", "dG_H", rows)
     assert "最良（絶対値が最小）" in note
     assert "-0.0860 eV" in note
@@ -269,7 +269,7 @@ def test_report_does_not_invent_values(project, tmp_path):
     db = registry.connect(tmp_path / "index.sqlite")
     registry.collect(project.root, project.result_dir, db)
     plugin = load_plugin("her")
-    rows = registry.series(db, "dG_H", "her")
+    rows = registry.series(db, "dG_H", "screening")
     note = report.make_note(project, plugin, "HER", "dG_H", rows)
     for row in rows:
         assert report.fmt(row["value"], "eV") in note
@@ -347,10 +347,10 @@ def test_json_flag_works_in_any_position(project, capsys):
     import json as _json
     rc = cli.main(["-C", str(project.root), "status", "--json"])
     assert rc == 0
-    assert _json.loads(capsys.readouterr().out)["project"] == "her"
+    assert _json.loads(capsys.readouterr().out)["project"] == "screening"
     rc = cli.main(["-C", str(project.root), "--json", "status"])
     assert rc == 0
-    assert _json.loads(capsys.readouterr().out)["project"] == "her"
+    assert _json.loads(capsys.readouterr().out)["project"] == "screening"
 
 
 # ---------------------------------------------------------------- proposals

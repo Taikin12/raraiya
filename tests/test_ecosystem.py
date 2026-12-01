@@ -227,7 +227,7 @@ def test_runner_argv_rejects_heavy_without_approval(tmp_path):
     from mi.server.http import runner_argv
     import shutil
     root = tmp_path / "her"
-    shutil.copytree(Path(__file__).resolve().parent.parent / "examples" / "her", root)
+    shutil.copytree(Path(__file__).resolve().parent.parent / "examples" / "screening", root)
     project = manifest.load(root)
     with pytest.raises(PermissionError):
         runner_argv(project, project.stage("dft"), {})
@@ -316,11 +316,11 @@ def test_cli_has_no_duplicate_command_functions():
 
 def test_overview_assembles_the_home_screen(tmp_path):
     from mi.server.http import App
-    root = Path(__file__).resolve().parent.parent / "examples" / "her"
+    root = Path(__file__).resolve().parent.parent / "examples" / "screening"
     app = App(roots=[root], allow_write=False)
     try:
         data = app.overview()
-        assert data["project"] == "her"
+        assert data["project"] == "screening"
         assert data["records"] >= 5
         assert {"dG_H", "dG_OH"} & {m["name"] for m in data["metric_names"]}
         assert data["stages"], "stages should be listed for the start-here card"

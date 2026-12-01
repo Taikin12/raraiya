@@ -9,7 +9,7 @@ A workspace is a directory containing ``mi.workspace.toml``::
 
     [workspace]
     name = "materials"
-    members = ["alpha", "hydrogenEmbrittlement", "gamma"]
+    members = ["alpha", "beta", "gamma"]
 
 Members are directories with their own ``mi.toml``. They stay independent — no
 shared state, no ordering, no inheritance — so a project can be used on its own

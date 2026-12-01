@@ -1,0 +1,73 @@
+{
+  "schema": "mi.result/1",
+  "project": "screening",
+  "record": "screen/model-a/NiCu25_111/OH",
+  "stage": "screen",
+  "exec": "import",
+  "status": "ok",
+  "params": {
+    "model": "model-a",
+    "surface": "NiCu25_111",
+    "adsorbate": "OH",
+    "facet": 111,
+    "at_frac": {
+      "Co": 0.25,
+      "Ni": 0.75
+    }
+  },
+  "metrics": [
+    {
+      "name": "dE_H",
+      "value": -0.42,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "hcp"
+    },
+    {
+      "name": "dG_OH",
+      "value": -0.18,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "hcp"
+    },
+    {
+      "name": "dG_OH_p10",
+      "value": -0.174,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_OH_p50",
+      "value": -0.15,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "dG_OH_p90",
+      "value": -0.126,
+      "unit": "eV",
+      "method": "model-a",
+      "site": "distribution"
+    },
+    {
+      "name": "n_sites_scored",
+      "value": 2.0,
+      "unit": "count",
+      "method": "model-a"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "model-a__NiCu25_111.json",
+      "path": "mlp/screening_oh/model-a__NiCu25_111.json",
+      "sha256": "9c391aba0a6370a77c7a191c8f9e48df2950377c95800bbbb45328c20a3579c0"
+    }
+  ],
+  "env": {
+    "host": "import",
+    "argv": "mi ingest",
+    "exec": "import"
+  }
+}

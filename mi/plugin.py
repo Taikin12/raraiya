@@ -163,7 +163,7 @@ class Plugin:
         A project that repeats a calculation with different random seeds, or on
         the same system with different initial structures, wants those treated
         as replicates rather than as competing candidates. Return a stable key
-        for such a group (``"NiMo25_111"`` for ``NiMo25s3_111``), or ``None``
+        for such a group (``"NiFe25_111"`` for ``NiFe25s3_111``), or ``None``
         when each record stands alone.
         """
         return None

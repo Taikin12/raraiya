@@ -10,7 +10,7 @@
 ## 1. Start from an example
 
 ```bash
-cp -r examples/her my-project
+cp -r examples/screening my-project
 cd my-project
 ```
 

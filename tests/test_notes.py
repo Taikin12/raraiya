@@ -5,7 +5,7 @@ import pytest
 from mi import notes, registry
 from mi.plugin import load as load_plugin
 
-PROJECT = __import__("pathlib").Path(__file__).resolve().parent.parent / "examples" / "her"
+PROJECT = __import__("pathlib").Path(__file__).resolve().parent.parent / "examples" / "screening"
 
 
 @pytest.fixture()
@@ -35,41 +35,41 @@ def test_meta_line_is_not_body(tmp_path):
 
 
 def test_resolve_best_uses_plugin_ranking(db, plugin):
-    result = notes.resolve("best={{dG_H}}", db, "her", plugin)
+    result = notes.resolve("best={{dG_H}}", db, "screening", plugin)
     # |dG|->0, and Pt is the closest to zero in the fixture
     assert "Pt_111" in result["body"]
     assert result["unresolved"] == []
 
 
 def test_resolve_matches_a_label(db, plugin):
-    result = notes.resolve("{{dG_H:NiMo25}}", db, "her", plugin)
-    assert "NiMo25" in result["body"]
+    result = notes.resolve("{{dG_H:NiFe25}}", db, "screening", plugin)
+    assert "NiFe25" in result["body"]
 
 
 def test_resolve_aggregates(db, plugin):
-    median = notes.resolve("{{median:dG_H}}", db, "her", plugin)["body"]
-    count = notes.resolve("{{count:dG_H}}", db, "her", plugin)["body"]
+    median = notes.resolve("{{median:dG_H}}", db, "screening", plugin)["body"]
+    count = notes.resolve("{{count:dG_H}}", db, "screening", plugin)["body"]
     assert float(median) < 0
     assert int(count) >= 5
 
 
 def test_unresolved_reference_is_reported_not_guessed(db, plugin):
-    result = notes.resolve("{{dG_H:DOES-NOT-EXIST}}", db, "her", plugin)
+    result = notes.resolve("{{dG_H:DOES-NOT-EXIST}}", db, "screening", plugin)
     assert result["unresolved"] == ["{{dG_H:DOES-NOT-EXIST}}"]
     assert "{{dG_H:DOES-NOT-EXIST}}" in result["body"]  # left visible
 
 
 def test_unknown_metric_is_unresolved(db, plugin):
-    result = notes.resolve("{{no_such_metric}}", db, "her", plugin)
+    result = notes.resolve("{{no_such_metric}}", db, "screening", plugin)
     assert result["unresolved"]
 
 
 def test_no_numbers_are_invented(db, plugin):
     """Every number in the rendered body must come from a record."""
-    before = notes.resolve("{{dG_H}} {{median:dG_H}} {{count:dG_H}}", db, "her", plugin)
+    before = notes.resolve("{{dG_H}} {{median:dG_H}} {{count:dG_H}}", db, "screening", plugin)
     assert before["unresolved"] == []
     # the rendered text parses as numbers only where records had them
-    values = {abs(r["value"]) for r in registry.series(db, "dG_H", "her")}
+    values = {abs(r["value"]) for r in registry.series(db, "dG_H", "screening")}
     first = float(before["body"].split()[0])
     assert any(abs(abs(first) - abs(v)) < 1e-6 for v in values)
 

@@ -84,7 +84,7 @@ mi collect                # build the index
 
 ```console
 $ mi status
-her  (/home/naoko/alpha)
+screening  (/home/naoko/alpha)
   stages: dft, place, screen, surfaces
   records: 228  metrics: 31  executions: 47
 
@@ -94,7 +94,7 @@ ok surfaces        0.5 min  軽量（推定 0 分）
 ok place           0.5 min  軽量（推定 0 分）
      $ micromamba run -n mlp python scripts/place_h.py
 ok screen         13.0 min  軽量（推定 13 分）
-     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model model-a --targets "NiFe25_111 Ni_111"'
 total ≈ 14 min
 
 $ mi plan dft --items 4
@@ -119,7 +119,7 @@ members = ["alpha", "beta", "gamma"]
 $ mi workspace init ~/lab --name materials        # members found from mi.toml
 $ mi workspace add gamma ~/lab                  # or add one by hand
 $ mi workspace
-materials  (/home/naoko/MI)
+materials  (/home/naoko/lab)
   ok    alpha                 plugin=her        stages=screen, dft
   ok    beta            plugin=generic    stages=md, fdm
   FAIL  gamma             no mi.toml found
@@ -145,7 +145,7 @@ $ mi plugins                          # what plugins exist, built-in and local
 from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
-class PlatingPlugin(Plugin):
+class ScreeningPlugin(Plugin):
     name = "gamma"
     better = {"thickness_um": "max", "throw_ratio": "max"}
 
@@ -155,7 +155,7 @@ class PlatingPlugin(Plugin):
     def validate(self, record: Record) -> list[str]:
         ...
 
-PLUGIN = PlatingPlugin()
+PLUGIN = ScreeningPlugin()
 ```
 
 `mi.toml` に `plugin = "gamma"` と書くと、`<project>/plugins` から読み込まれる。インストールは不要である。プロジェクトのプラグインは同名の組込プラグインを隠すため、ハーネス本体を修正する代わりに `her` をローカルでフォークできる。
@@ -191,7 +191,7 @@ wrote 4 records (5 rows in, 0 issues, 1 dropped) → runs/exp/curate/report.json
 
 ```console
 $ mi cite --refresh ABCD1234
-$ mi cite --check 'NiMo binds OH too strongly {{cite:ABCD1234}}'
+$ mi cite --check 'NiFe binds OH too strongly {{cite:ABCD1234}}'
 ```
 
 このルールはコードで強制される。プロンプトではない。このモジュールが出典ラベルを出せるのは、バックエンドが実際に返した項目だけである。
@@ -212,7 +212,7 @@ $ mi files ls                              # browse
 $ mi files cat mi.toml
 $ mi files write note.md --stdin           # --expect-sha refuses a stale write
 
-$ mi chat "NiMo の dG_OH をまとめて"         # stream the agent's answer
+$ mi chat "NiFe の dG_OH をまとめて"         # stream the agent's answer
 $ mi chat --status                         # is an agent attached?
 $ mi chat --abort
 
@@ -303,10 +303,10 @@ ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --por
 ```json
 {
   "schema": "mi.result/1",
-  "project": "her",
-  "record": "screen/uma/NiMo25_111/H",
-  "params": {"model": "uma", "surface": "NiMo25_111", "at_frac": {"Ni": 0.75, "Mo": 0.25}},
-  "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "uma"}],
+  "project": "screening",
+  "record": "screen/model-a/NiFe25_111/H",
+  "params": {"model": "model-a", "surface": "NiFe25_111", "at_frac": {"Ni": 0.75, "Fe": 0.25}},
+  "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "model-a"}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
   "env": {"host": "gpu-box", "git": "d3f387d"}
 }
@@ -325,7 +325,7 @@ ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --por
 - `split(ctx)` — ネイティブ出力 → レコード
 - `validate(record)` — 物理的にあり得ない値を、理由とともに拒否
 
-そして、指標ごとに「どちらがよいか」の方向を宣言する。[`examples/her`](examples/her) と [`prompts/new-project.md`](prompts/new-project.md) を参照。
+そして、指標ごとに「どちらがよいか」の方向を宣言する。[`examples/screening`](examples/screening) と [`prompts/new-project.md`](prompts/new-project.md) を参照。
 
 この分割こそが、同じコードをプロジェクト間で使えるようにしているものである。コアは編集せず、マニフェストと（場合によっては）プラグインだけを変える。
 
@@ -454,7 +454,7 @@ mi/                  Python package (stdlib only, no numpy)
 extensions/mi.ts     Pi extension
 skills/mi/           domain guidance for the agent
 prompts/             reusable prompts
-examples/her/        a working example with fixture data
+examples/screening/        a working example with fixture data
 examples/workspace/  three projects, two of them empty
 tests/               pytest, including a TypeScript smoke test
 ```

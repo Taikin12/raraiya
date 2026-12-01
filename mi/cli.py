@@ -1451,7 +1451,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("records", help="list records or one metric's series")
     s.add_argument("--metric")
-    s.add_argument("--method", help="restrict to one model/method, e.g. uma")
+    s.add_argument("--method", help="restrict to one model/method, e.g. model-a")
     s.set_defaults(func=cmd_records)
 
     s = sub.add_parser("record", help="show one record")
@@ -1482,7 +1482,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--metric")
     s.add_argument("--objectives", default="",
                    help="comma-separated metrics to optimise together (Pareto)")
-    s.add_argument("--method", help="restrict the training data to one model, e.g. uma")
+    s.add_argument("--method", help="restrict the training data to one model, e.g. model-a")
     s.add_argument("--n", type=int, default=5)
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--samples", type=int, default=4000,
@@ -1624,7 +1624,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("report", help="generate a note (and optionally a deck)")
     s.add_argument("--metric")
-    s.add_argument("--method", help="restrict to one model/method, e.g. uma")
+    s.add_argument("--method", help="restrict to one model/method, e.g. model-a")
     s.add_argument("--title")
     s.add_argument("--stage")
     s.add_argument("--out")

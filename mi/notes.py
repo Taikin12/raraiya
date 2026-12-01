@@ -3,11 +3,11 @@
 A note is a Markdown file under ``<project>/notes/`` with a small header:
 
 ```markdown
-# NiMo の OH 吸着
+# NiFe の OH 吸着
 
 > 2026-11-27 · 著者: ai
 
-本文。数値は `{{dG_OH:NIMo25}}` のように参照を書くと、記録から差し込まれる。
+本文。数値は `{{dG_OH:NiFe25}}` のように参照を書くと、記録から差し込まれる。
 ```
 
 Why references instead of literal numbers: numbers typed into prose go stale the

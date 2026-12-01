@@ -279,10 +279,10 @@ PLUGIN = SimulationPlugin()
 ```csv
 # activity.csv
 sample,dG_H,model
-A,-0.46,uma
-B,-0.30,uma
-C,-8.85,uma
-D,0.10,uma
+A,-0.46,model-a
+B,-0.30,model-a
+C,-8.85,model-a
+D,0.10,model-a
 ```
 
 ```bash
@@ -361,7 +361,7 @@ mi plan dft --items 4
 ```
 
 ```
-ok dft           240.0 min  承認済み（human）
+ok dft           240.0 min  承認済み（hmodel-an）
      $ bash scripts/run_dft.sh
 total ≈ 240 min
 ```

@@ -175,14 +175,14 @@ def test_group_averages_replicates_and_reports_spread():
     from mi.plugin import load as load_plugin
     her = load_plugin("her")
     rows = [
-        {"record": f"u/NiMo25s{i}/H", "params": {"surface": f"NiMo25s{i}_111"},
+        {"record": f"u/NiFe25s{i}/H", "params": {"surface": f"NiFe25s{i}_111"},
          "value": v, "unit": "eV", "sd": None}
         for i, v in enumerate([-0.30, -0.50, -0.40])
     ]
     grouped = report.group(rows, her)
     assert len(grouped) == 1
     g = grouped[0]
-    assert g["record"] == "NiMo25_111"
+    assert g["record"] == "NiFe25_111"
     assert g["value"] == pytest.approx(-0.40)
     assert g["sd"] == pytest.approx(0.10, abs=0.01)
     assert g["n"] == 3

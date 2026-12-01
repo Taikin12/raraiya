@@ -97,7 +97,7 @@ mi collect                # build the index
 
 ```console
 $ mi status
-her  (/home/naoko/alpha)
+screening  (/home/naoko/alpha)
   stages: dft, place, screen, surfaces
   records: 228  metrics: 31  executions: 47
 
@@ -107,7 +107,7 @@ ok surfaces        0.5 min  軽量（推定 0 分）
 ok place           0.5 min  軽量（推定 0 分）
      $ micromamba run -n mlp python scripts/place_h.py
 ok screen         13.0 min  軽量（推定 13 分）
-     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model uma --targets "NiMo25_111 Ni_111"'
+     $ ssh gpu-box cd '~/alpha' && wsl.exe -d Ubuntu -- bash -lc 'micromamba run -n mlp python scripts/screen_batch.py --model model-a --targets "NiFe25_111 Ni_111"'
 total ≈ 14 min
 
 $ mi plan dft --items 4
@@ -116,7 +116,7 @@ NO dft           240.0 min  承認が必要（推定 240 分 > 予算 120 分）
 ```
 
 The `NO` is the whole design: the agent cannot run 240 minutes of DFT because
-it decided to. A human approves that exact configuration first.
+it decided to. A hmodel-an approves that exact configuration first.
 
 ## Workspace: several projects as one thing
 
@@ -133,7 +133,7 @@ members = ["alpha", "beta", "gamma"]
 $ mi workspace init ~/lab --name materials        # members found from mi.toml
 $ mi workspace add gamma ~/lab                  # or add one by hand
 $ mi workspace
-materials  (/home/naoko/MI)
+materials  (/home/naoko/lab)
   ok    alpha                 plugin=her        stages=screen, dft
   ok    beta            plugin=generic    stages=md, fdm
   FAIL  gamma             no mi.toml found
@@ -163,7 +163,7 @@ A plugin is just a file:
 from mi.plugin import ExecContext, Plugin
 from mi.record import Metric, Record
 
-class PlatingPlugin(Plugin):
+class ScreeningPlugin(Plugin):
     name = "gamma"
     better = {"thickness_um": "max", "throw_ratio": "max"}
 
@@ -173,7 +173,7 @@ class PlatingPlugin(Plugin):
     def validate(self, record: Record) -> list[str]:
         ...
 
-PLUGIN = PlatingPlugin()
+PLUGIN = ScreeningPlugin()
 ```
 
 Set `plugin = "gamma"` in `mi.toml` and it is picked up from `<project>/plugins`
@@ -225,7 +225,7 @@ Zotero cache; a key Zotero does not return is left visible in the text.
 
 ```console
 $ mi cite --refresh ABCD1234
-$ mi cite --check 'NiMo binds OH too strongly {{cite:ABCD1234}}'
+$ mi cite --check 'NiFe binds OH too strongly {{cite:ABCD1234}}'
 ```
 
 The rule is enforced in code, not in a prompt: this module can only emit a
@@ -251,7 +251,7 @@ $ mi files ls                              # browse
 $ mi files cat mi.toml
 $ mi files write note.md --stdin           # --expect-sha refuses a stale write
 
-$ mi chat "NiMo の dG_OH をまとめて"         # stream the agent's answer
+$ mi chat "NiFe の dG_OH をまとめて"         # stream the agent's answer
 $ mi chat --status                         # is an agent attached?
 $ mi chat --abort
 
@@ -340,7 +340,7 @@ Without `--allow-write` the server serves records, plots, proposals and the
 event log and refuses every POST. With it the browser can also do the things the
 CLI does; nothing changes about the audit trail, because the server calls the
 same functions and writes the same approvals and records. Two rules still hold:
-a heavy stage needs a human approval (the 実行 pane has the button, and the
+a heavy stage needs a hmodel-an approval (the 実行 pane has the button, and the
 approval is the same fingerprinted file `mi approve` writes), and the agent can
 write proposals but never a metric.
 
@@ -367,10 +367,10 @@ origin, so `fetch("api/...")` needs no CORS.
 ```json
 {
   "schema": "mi.result/1",
-  "project": "her",
-  "record": "screen/uma/NiMo25_111/H",
-  "params": {"model": "uma", "surface": "NiMo25_111", "at_frac": {"Ni": 0.75, "Mo": 0.25}},
-  "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "uma"}],
+  "project": "screening",
+  "record": "screen/model-a/NiFe25_111/H",
+  "params": {"model": "model-a", "surface": "NiFe25_111", "at_frac": {"Ni": 0.75, "Fe": 0.25}},
+  "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "model-a"}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
   "env": {"host": "gpu-box", "git": "d3f387d"}
 }
@@ -394,7 +394,7 @@ The harness knows nothing about adsorption energies. A plugin does two things:
 - `validate(record)` — reject physically impossible values, with a reason
 
 and declares which direction is "better" per metric. See
-[`examples/her`](examples/her) and [`prompts/new-project.md`](prompts/new-project.md).
+[`examples/screening`](examples/screening) and [`prompts/new-project.md`](prompts/new-project.md).
 
 This split is what makes the same code usable across projects: the core never
 needs editing, only the manifest and (sometimes) the plugin.
@@ -415,7 +415,7 @@ wrote 3 proposals
 
 A proposal is **not** a result. It is written to `proposals/<id>.json`
 (schema `mi.proposal/1`) with its predicted value and the reason, and stays
-`proposed` until a human promotes it:
+`proposed` until a hmodel-an promotes it:
 
 ```bash
 mi proposals                      # list, with status
@@ -545,7 +545,7 @@ mi/                  Python package (stdlib only, no numpy)
 extensions/mi.ts     Pi extension
 skills/mi/           domain guidance for the agent
 prompts/             reusable prompts
-examples/her/        a working example with fixture data
+examples/screening/        a working example with fixture data
 examples/workspace/  three projects, two of them empty
 tests/               pytest, including a TypeScript smoke test
 ```

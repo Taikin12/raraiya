@@ -1,0 +1,47 @@
+{
+  "model": "model-a",
+  "surface": "Ni_111",
+  "adsorbate": "H",
+  "metal": "Ni",
+  "dopant": "",
+  "dopant_frac": 0.0,
+  "facet": 111,
+  "e_h2": -6.67,
+  "e_clean": -100.0,
+  "correction_eV": 0.24,
+  "n_sites": 3,
+  "best": {
+    "site": "fcc",
+    "site_id": 1,
+    "file": "data/ads/Ni_111__fcc1.extxyz",
+    "e_ads": -100.523,
+    "dE_H": -0.5229999999999999,
+    "dG_H": -0.283
+  },
+  "sites": [
+    {
+      "site": "fcc",
+      "site_id": 0,
+      "file": "data/ads/Ni_111__fcc0.extxyz",
+      "e_ads": -100.523,
+      "dE_H": -0.5229999999999999,
+      "dG_H": -0.283
+    },
+    {
+      "site": "hcp",
+      "site_id": 1,
+      "file": "data/ads/Ni_111__hcp1.extxyz",
+      "e_ads": -100.505,
+      "dE_H": -0.505,
+      "dG_H": -0.265
+    },
+    {
+      "site": "ontop",
+      "site_id": 2,
+      "file": "data/ads/Ni_111__ontop2.extxyz",
+      "e_ads": -100.42999999999999,
+      "dE_H": -0.43,
+      "dG_H": -0.19
+    }
+  ]
+}

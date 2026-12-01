@@ -14,7 +14,7 @@ from mi.plugin import load as load_plugin
 from mi import manifest
 from pathlib import Path
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "her"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "screening"
 
 
 @pytest.fixture()
@@ -29,11 +29,11 @@ def plugin():
 
 def rows():
     return [
-        {"record": "screen/uma/Ni_111/H", "label": "Ni_111", "value": -0.283,
+        {"record": "screen/model-a/Ni_111/H", "label": "Ni_111", "value": -0.283,
          "unit": "eV", "sd": 0.01, "params": {"at_frac": {"Ni": 1.0}}},
-        {"record": "screen/uma/NiMo25_111/H", "label": "NiMo25_111", "value": -0.462,
-         "unit": "eV", "sd": None, "params": {"at_frac": {"Ni": 0.75, "Mo": 0.25}}},
-        {"record": "screen/uma/Pt_111/H", "label": "Pt_111", "value": -0.086,
+        {"record": "screen/model-a/NiFe25_111/H", "label": "NiFe25_111", "value": -0.462,
+         "unit": "eV", "sd": None, "params": {"at_frac": {"Ni": 0.75, "Fe": 0.25}}},
+        {"record": "screen/model-a/Pt_111/H", "label": "Pt_111", "value": -0.086,
          "unit": "eV", "sd": None, "params": {"at_frac": {"Pt": 1.0}}},
     ]
 
@@ -50,7 +50,7 @@ def test_deck_is_self_contained(project, plugin):
 
 def test_deck_contains_the_numbers(project, plugin):
     html = report.make_html_deck(project, plugin, "HER", "dG_H", rows())
-    assert "NiMo25_111" in html
+    assert "NiFe25_111" in html
     assert "-0.462" in html
 
 

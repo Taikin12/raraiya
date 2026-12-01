@@ -411,7 +411,7 @@ taken on PyPI and npm), and the CLI, config file (`mi.toml`) and schema
 - `mi records`/`report` mixed MLP models in one ranking. Added `--method` and
   `mi methods`; the UI defaults to the best-covered method instead of blending
   approximations.
-- Replicate seeds are grouped (`NiMo25s3_111` → `NiMo25_111`) and reported as
+- Replicate seeds are grouped (`NiFe25s3_111` → `NiFe25_111`) and reported as
   mean ± sample sd with n, which reproduces HER's `summary.csv` means exactly.
 - Generic plugin used the directory name as the project name, so a project whose
   directory differed from `[project] name` appeared to have no records.
@@ -466,6 +466,6 @@ Initial release.
 
 ### Example and tests
 
-- `examples/her` with fixture data covering ingest, verify, collect, report.
+- `examples/screening` with fixture data covering ingest, verify, collect, report.
 - 57 tests, including a TypeScript smoke test that compiles the extension and
   exercises the gate without needing a model.

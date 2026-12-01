@@ -154,7 +154,7 @@ export default function (pi: ExtensionAPI) {
       "Show one record including its parameters, all metrics, and the execution it came from (git rev, host, argv).",
     promptSnippet: "Show full detail and provenance for one record.",
     parameters: Type.Object({
-      id: Type.String({ description: "Record id, e.g. screen/uma/NiMo25_111/H" }),
+      id: Type.String({ description: "Record id, e.g. screen/model-a/Ni_111/H" }),
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
       const out = await mi(pi, ["record", params.id], ctx.cwd);
