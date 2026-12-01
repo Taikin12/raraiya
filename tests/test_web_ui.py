@@ -1,0 +1,255 @@
+"""Web UI smoke tests.
+
+These tests drive the real ``mi/web/app.js`` in headless Chromium against
+a live ``mi serve`` started from a freshly scaffolded project. They exist
+to catch the class of regression that has bitten us before: a drawer that
+stranded the sidebar 260px off-screen, a mobile layout that hid the
+sidebar with ``display:none`` (making files and settings unreachable),
+the tab count ballooning to eight on load. Each test asserts something a
+human clicking around would notice.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _post_json(base: str, path: str, body: dict) -> dict:
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=data,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
+def _get_json(base: str, path: str) -> dict:
+    req = urllib.request.Request(f"{base}{path}", headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
+def _wait_for(predicate, timeout: float = 20.0, interval: float = 0.25):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            last = predicate()
+            if last:
+                return last
+        except Exception:
+            pass
+        time.sleep(interval)
+    raise AssertionError(f"predicate not true within {timeout}s (last={last!r})")
+
+
+# -------------------------------------------------------------------- tests
+
+
+def test_starts_with_one_tab(page):
+    """After load, exactly one tab exists and its text starts with ホーム."""
+    tabs = page.locator("#tabs .tab").all()
+    assert len(tabs) == 1, f"expected 1 tab, got {len(tabs)}"
+    text = tabs[0].inner_text()
+    assert text.startswith("ホーム"), f"tab text was {text!r}"
+
+
+def test_home_nav_opens_every_pane(page):
+    """The six home-nav buttons exist with the right labels and open panes."""
+    expected = ["記録", "ノート", "提案", "ジョブ", "実行", "監視"]
+    buttons = page.locator(".home-nav-btn").all()
+    labels = [b.inner_text() for b in buttons]
+    assert labels == expected, f"labels were {labels!r}"
+
+    pane_ids = ["records", "notes", "proposals", "jobs", "run", "monitoring"]
+    for label, name in zip(expected, pane_ids):
+        # Each click hides the home pane, so re-activate the ホーム tab first.
+        page.locator("#tabs .tab").filter(has_text="ホーム").click()
+        pane_home = page.locator("#pane-home")
+        _wait_for(lambda: not pane_home.is_hidden(), timeout=5.0)
+        page.locator(".home-nav-btn").filter(has_text=label).click()
+        pane = page.locator(f"#pane-{name}")
+        _wait_for(lambda: not pane.is_hidden(), timeout=5.0)
+        assert not pane.is_hidden(), f"pane #{name} did not become visible"
+
+
+def test_gear_opens_settings(page):
+    """Clicking the gear opens a 設定 tab and the settings pane."""
+    gear = page.locator("#ws-edit")
+    assert gear.get_attribute("aria-label") == "設定"
+    gear.click()
+    tab = page.locator("#tabs .tab").filter(has_text="設定")
+    _wait_for(lambda: tab.count() >= 1, timeout=5.0)
+    assert tab.count() >= 1
+    pane = page.locator("#pane-settings")
+    _wait_for(lambda: not pane.is_hidden(), timeout=5.0)
+    assert not pane.is_hidden()
+
+
+def test_job_row_shows_log(page, live_server):
+    """A failed job's stderr line and exit code appear in the jobs pane."""
+    base_url, project_root, project_name = live_server
+
+    # Replace the scaffolded run.py with one that fails deterministically.
+    scripts_dir = project_root / "scripts"
+    scripts_dir.mkdir(exist_ok=True)
+    (scripts_dir / "run.py").write_text(
+        "import sys\n"
+        "print('MARKER-OK')\n"
+        "print('MARKER-ERR', file=sys.stderr)\n"
+        "sys.exit(3)\n"
+    )
+
+    # Submit via the API (do not drive the UI form).
+    resp = _post_json(base_url, "/api/jobs", {"stage": "run", "project": project_name, "params": {}})
+    job_id = resp["id"]
+
+    # Poll until terminal.
+    def terminal_status():
+        jobs = _get_json(base_url, "/api/jobs")
+        match = next((j for j in jobs if j["id"] == job_id), None)
+        if match and match["status"] in {"failed", "done", "cancelled"}:
+            return match
+        return None
+
+    job = _wait_for(terminal_status, timeout=30.0)
+    assert job["status"] == "failed", f"job ended as {job['status']!r}"
+    assert job.get("exit_code") == 3, f"exit_code was {job.get('exit_code')!r}"
+
+    # Open the jobs pane via the home nav.
+    page.locator(".home-nav-btn").filter(has_text="ジョブ").click()
+    jobs_pane = page.locator("#pane-jobs")
+    _wait_for(lambda: not jobs_pane.is_hidden(), timeout=5.0)
+
+    # Click the row for our job.
+    row = page.locator(f"#jobs tr.job-row[data-job='{job_id}']")
+    _wait_for(lambda: row.count() >= 1, timeout=10.0)
+    row.click()
+
+    # The detail view should render with the marker and exit code.
+    detail = page.locator("#job-detail")
+    _wait_for(lambda: "MARKER-OK" in detail.inner_text(), timeout=10.0)
+    detail_text = detail.inner_text()
+    assert "MARKER-OK" in detail_text
+    assert "3" in detail_text  # exit code shown in the meta list
+
+
+def test_mobile_drawer_and_no_overflow(page, live_server):
+    """Mobile drawer behaviour and the off-screen-sidebar regression."""
+    base_url, _, _ = live_server
+
+    # --- mobile viewport -------------------------------------------------
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload(wait_until="networkidle")
+    page.wait_for_timeout(300)
+
+    mobile_bar = page.locator("#mobile-bar")
+    assert mobile_bar.is_visible(), "mobile-bar should be visible at 390px"
+
+    sidebar = page.locator("#sidebar")
+    box = sidebar.bounding_box()
+    assert box is not None
+    # Sidebar is off-screen: its right edge is at or left of the viewport.
+    assert box["x"] + box["width"] <= 0, (
+        f"sidebar should be off-screen while closed, got box={box}"
+    )
+
+    # Files must NOT be reachable while the drawer is closed.
+    rows_in_view = page.locator("#tree .row").evaluate_all(
+        "(els) => els.map(e => e.getBoundingClientRect()).filter(r => r.right > 0 && r.left < window.innerWidth).length"
+    )
+    assert rows_in_view == 0, f"{rows_in_view} file rows were reachable while drawer closed"
+
+    # --- open the drawer -------------------------------------------------
+    page.locator("#mb-menu").click()
+    page.wait_for_timeout(300)
+
+    def sidebar_reachable():
+        b = sidebar.bounding_box()
+        return b is not None and b["x"] >= 0
+
+    _wait_for(sidebar_reachable, timeout=5.0)
+    scrim = page.locator("#scrim")
+    assert scrim.is_visible(), "scrim should be visible when drawer is open"
+
+    # Click a file row inside the drawer; the drawer should close afterwards.
+    file_row = page.locator("#tree .row").first
+    _wait_for(lambda: file_row.count() >= 1, timeout=5.0)
+    file_row.click()
+    page.wait_for_timeout(300)
+
+    def drawer_closed():
+        return not page.locator("body").evaluate("b => b.classList.contains('drawer-open')")
+
+    _wait_for(drawer_closed, timeout=5.0)
+
+    # --- no horizontal overflow on the home pane -------------------------
+    def no_overflow():
+        return page.evaluate(
+            "() => document.documentElement.scrollWidth <= window.innerWidth"
+        )
+
+    # Return to the home tab so the home-nav buttons are visible again.
+    page.locator("#tabs .tab").filter(has_text="ホーム").click()
+    _wait_for(lambda: not page.locator("#pane-home").is_hidden(), timeout=5.0)
+    assert no_overflow(), "home pane has horizontal overflow at 390px"
+
+    # Open 記録 / 実行 via the home nav and check overflow.
+    for label in ["記録", "実行"]:
+        page.locator(".home-nav-btn").filter(has_text=label).click()
+        page.wait_for_timeout(300)
+        assert no_overflow(), f"{label} pane has horizontal overflow at 390px"
+        # Return to home for the next iteration.
+        page.locator("#tabs .tab").filter(has_text="ホーム").click()
+        _wait_for(lambda: not page.locator("#pane-home").is_hidden(), timeout=5.0)
+
+    # 設定 via the gear in the mobile bar.
+    page.locator("#mb-settings").click()
+    page.wait_for_timeout(300)
+    assert no_overflow(), "settings pane has horizontal overflow at 390px"
+
+    # --- resize back to desktop: sidebar must be at x=0, position static --
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(300)
+
+    def desktop_sidebar():
+        b = sidebar.bounding_box()
+        if b is None:
+            return None
+        pos = sidebar.evaluate("el => getComputedStyle(el).position")
+        return b["x"], pos
+
+    def ok():
+        v = desktop_sidebar()
+        return v is not None and v[0] == 0 and v[1] == "static"
+
+    _wait_for(ok, timeout=5.0)
+    x, pos = desktop_sidebar()
+    assert x == 0, f"desktop sidebar x was {x} (the off-screen regression)"
+    assert pos == "static", f"desktop sidebar position was {pos!r}"
+
+    # The same assertion with transitions switched off. A transition declared
+    # only inside a media query can survive the query no longer matching, and
+    # then the sidebar animates toward -100% of the *desktop* width and freezes
+    # there whenever the compositor is paused (background tab, minimised
+    # window). Headless runs a transition to completion, so the check above
+    # passes regardless; killing the transition is what exposes it.
+    page.add_style_tag(content="*,*::before,*::after{transition:none!important;animation:none!important}")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(200)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(200)
+    x, pos = desktop_sidebar()
+    assert x == 0, f"with transitions disabled the sidebar sits at x={x}"
+    assert pos == "static", f"with transitions disabled position is {pos!r}"

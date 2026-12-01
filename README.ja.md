@@ -461,12 +461,12 @@ tests/               pytest, including a TypeScript smoke test
 ## 開発
 
 ```bash
-python3 -m pytest tests -q      # 362 tests
+python3 -m pytest tests -q      # 367 tests（Playwright による UI スモーク 5 件を含む）
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```
 
-Python パッケージにはサードパーティ依存がない。pytest と TypeScript が必要になるのは開発時のみである。
+Python パッケージにはサードパーティ依存がない。pytest・Playwright・TypeScript が必要になるのは開発時のみである。UI スモークテスト（`tests/test_web_ui.py`）は、実際の `mi serve` を相手取り headless Chromium で動作する。Playwright やブラウザが導入されていない環境では自動的にスキップされる。
 
 ## ライセンス
 

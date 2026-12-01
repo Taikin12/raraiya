@@ -552,13 +552,15 @@ tests/               pytest, including a TypeScript smoke test
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 362 tests
+python3 -m pytest tests -q      # 367 tests (incl. 5 Playwright UI smoke tests)
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```
 
-The Python package has no third-party dependencies; pytest and TypeScript are
-only needed for development.
+The Python package has no third-party dependencies; pytest, Playwright and
+TypeScript are only needed for development. The UI smoke tests
+(`tests/test_web_ui.py`) drive headless Chromium against a live `mi serve`;
+they skip cleanly when Playwright or its browser is not installed.
 
 ## License
 
