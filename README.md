@@ -500,6 +500,7 @@ as prose, versioned with the code.
 | `mi jobs [--submit S] [--watch ID] [--cancel ID]` | server jobs |
 | `mi files {ls,cat,write}` | browse and edit through the server |
 | `mi chat [MSG...] [--status] [--abort]` | the embedded agent |
+| `mi agent [cloud|local|key|apply]` | which model the agent uses, and its key |
 | `mi settings` | the orchestration view |
 | `mi curate <csv>` | normalise a CSV into records |
 | `mi cite [--check|--refresh]` | resolve citations against Zotero |

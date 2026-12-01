@@ -373,6 +373,129 @@ def cmd_files(args) -> int:
     return 1
 
 
+def cmd_agent(args) -> int:
+    """Configure which model the embedded agent talks to."""
+    from . import agentconfig as ac
+
+    action = args.action
+
+    def show(payload=None):
+        data = payload or ac.status()
+        if args.json:
+            emit(data, True)
+            return 0
+        if not data.get("ok"):
+            print(f"設定エラー: {data.get('error')}", file=sys.stderr)
+            return 1
+        cfg = data["config"]
+        print(f"モデル: {cfg['describe']}")
+        if cfg["kind"] != "none":
+            print(f"  種類    : {cfg['kind']}")
+            if cfg["kind"] == "local":
+                print(f"  接続先  : {cfg['base_url']}  ({cfg['api']})")
+            else:
+                print(f"  プロバイダ: {cfg['provider']}")
+            print(f"  APIキー : {'あり' if cfg['has_key'] else 'なし'}")
+        applied = cfg.get("applied") or {}
+        if cfg["ready"] and not applied.get("ok"):
+            # Configured, but Pi will not see it. Saying "準備完了: はい" here
+            # would send the user looking in the wrong place.
+            print("  準備完了: いいえ")
+            print(f"           {applied.get('reason') or 'models.json に反映されていません'}")
+        else:
+            print(f"  準備完了: {'はい' if cfg['ready'] else 'いいえ'}")
+        probe = data.get("probe") or {}
+        if cfg["kind"] == "local":
+            print(f"  疎通    : {'OK' if probe.get('ok') else 'NG'} {probe.get('note') or probe.get('error') or ''}".rstrip())
+        models = ac.models_json_path()
+        print(f"  models.json: {models} {'(あり)' if models.is_file() else '(なし)'}")
+        return 0
+
+    if action in ("show", "providers"):
+        if action == "providers":
+            rows = [{"name": k, **v} for k, v in ac.CLOUD_PROVIDERS.items()]
+            if args.json:
+                emit({"providers": rows, "local": ac.LOCAL_PRESETS}, True)
+            else:
+                print("クラウド（--provider に指定）:")
+                for name, meta in ac.CLOUD_PROVIDERS.items():
+                    print(f"  {name:<12} {meta['label']:<12} ${meta['env']}")
+                print("ローカル（Web UI のプリセット）:")
+                for name, meta in ac.LOCAL_PRESETS.items():
+                    print(f"  {name:<12} {meta['baseUrl']}")
+            return 0
+        return show()
+
+    if action == "clear":
+        ac.clear_key()
+        ac.save(ac.AgentConfig())
+        return show({"ok": True, "config": ac.load().public(), "probe": {"ok": False, "error": "未設定"}})
+
+    try:
+        current = ac.load()
+    except ac.AgentConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if action == "set":
+        if not args.model:
+            print("usage: mi agent set --model <id>", file=sys.stderr)
+            return 2
+        current.model = args.model
+        if not current.kind or current.kind == "none":
+            print("先に `mi agent cloud --provider ...` か `mi agent local --base-url ...` を実行してください",
+                  file=sys.stderr)
+            return 2
+    elif action == "cloud":
+        if not args.provider:
+            print("usage: mi agent cloud --provider openai --model <id>", file=sys.stderr)
+            return 2
+        current.kind = "cloud"
+        current.provider = args.provider
+        meta = ac.CLOUD_PROVIDERS.get(args.provider, {})
+        current.api = args.api if args.api != "openai-completions" else meta.get("api", args.api)
+        current.base_url = args.base_url
+        if args.model:
+            current.model = args.model
+    elif action == "local":
+        current.kind = "local"
+        current.provider = ""
+        current.base_url = args.base_url or current.base_url or ac.LOCAL_PRESETS["ollama"]["baseUrl"]
+        current.api = args.api
+        if args.model:
+            current.model = args.model
+        if not current.model:
+            print("usage: mi agent local --model <id> [--base-url http://127.0.0.1:11434/v1]", file=sys.stderr)
+            return 2
+    elif action == "key":
+        secret = args.key
+        if not secret and not sys.stdin.isatty():
+            secret = sys.stdin.read().strip()
+        if not secret:
+            print("usage: mi agent key --key <KEY>   (or pipe it on stdin)", file=sys.stderr)
+            return 2
+        path = ac.set_key(secret)
+        print(f"保存しました: {path} (0600)", file=sys.stderr)
+    elif action == "apply":
+        changed = ac.apply_to_pi()
+        models = ac.write_models_json(current)
+        if args.json:
+            emit({"settings_changed": changed, "models_json": str(models) if models else None}, True)
+        else:
+            print(f"settings.json 更新: {', '.join(changed) if changed else '変更なし'}")
+            print(f"models.json: {models or 'なし'}")
+        return 0
+
+    if args.extra:
+        current.extra_models = sorted(set(current.extra_models) | set(args.extra))
+    try:
+        ac.save(current)
+    except ac.AgentConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return show()
+
+
 def cmd_chat(args) -> int:
     """Talk to the embedded agent through a running server."""
     client = _client(args)
@@ -1264,6 +1387,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--abort", action="store_true", help="stop the current run")
     s.add_argument("--no-wait", action="store_true", help="return once the run starts")
     s.set_defaults(func=cmd_chat)
+
+    s = sub.add_parser("agent", help="configure the model the embedded agent uses")
+    s.add_argument("action", nargs="?", default="show",
+                   choices=["show", "set", "cloud", "local", "key", "clear", "apply", "providers"])
+    # The model is a flag, not a positional: argparse cannot mix an optional
+    # positional (nargs="*") with options after it, and `mi agent cloud
+    # --provider openai <model>` is the natural order to type.
+    s.add_argument("--model", default="", metavar="ID", help="model id")
+    s.add_argument("--provider", default="", help="cloud provider, e.g. openai (cloud)")
+    s.add_argument("--base-url", default="", help="OpenAI-compatible endpoint (local)")
+    s.add_argument("--api", default="openai-completions",
+                   help="API dialect for a local endpoint (default: openai-completions)")
+    s.add_argument("--key", default="", help="API key; omit to read stdin")
+    s.add_argument("--extra", action="append", default=[], metavar="MODEL",
+                   help="additional model ids to expose from the same provider")
+    s.set_defaults(func=cmd_agent)
 
     s = sub.add_parser("settings", help="show the orchestration settings")
     s.add_argument("action", nargs="?", default="show", choices=["show"])

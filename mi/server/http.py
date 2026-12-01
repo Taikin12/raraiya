@@ -26,6 +26,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .. import agentconfig as agentconfig_mod
 from .. import curate as curate_mod
 from .. import literature as literature_mod
 from .. import manifest as manifest_mod
@@ -424,6 +425,108 @@ class App:
             return {"connected": False, "command": "", "streaming": False,
                     "pending_approvals": 0, "error": ""}
         return self.agent.status()
+
+    # -------------------------------------------------- agent config
+
+    def agent_config(self) -> dict:
+        """The agent's model choice, plus the presets the UI needs to render.
+
+        The key never leaves the server: ``AgentConfig.public()`` only reports
+        whether one exists. The probe is a cheap reachability check, not a
+        login — cloud providers cannot be probed without a real request.
+        """
+        try:
+            cfg = agentconfig_mod.load()
+        except agentconfig_mod.AgentConfigError as exc:
+            return {
+                "config": agentconfig_mod.AgentConfig().public(),
+                "probe": {"ok": False, "error": str(exc)},
+                "cloud": _cloud_presets(),
+                "local": _local_presets(),
+                "agent": self.chat_status(),
+            }
+        return {
+            "config": cfg.public(),
+            "probe": agentconfig_mod.probe(),
+            "cloud": _cloud_presets(),
+            "local": _local_presets(),
+            "agent": self.chat_status(),
+        }
+
+    def save_agent_config(self, payload: dict) -> dict:
+        """Apply one action to the agent config and return the new state.
+
+        The browser never writes files: each action is a verb, not a patch.
+        That keeps the key off the wire (it is stored 0600 on disk, passed to
+        the agent via env) and makes the UI's intent obvious in the logs.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        action = (payload.get("action") or "").strip()
+        if not action:
+            raise agentconfig_mod.AgentConfigError("action is required")
+
+        try:
+            cfg = agentconfig_mod.load()
+        except agentconfig_mod.AgentConfigError:
+            cfg = agentconfig_mod.AgentConfig()
+
+        if action == "clear":
+            agentconfig_mod.clear_key()
+            cfg = agentconfig_mod.AgentConfig()
+            agentconfig_mod.save(cfg)
+        elif action == "clear-key":
+            agentconfig_mod.clear_key()
+        elif action == "key":
+            key = (payload.get("key") or "").strip()
+            if not key:
+                raise agentconfig_mod.AgentConfigError("key is required")
+            agentconfig_mod.set_key(key)
+        elif action == "model":
+            model = (payload.get("model") or "").strip()
+            if not model:
+                raise agentconfig_mod.AgentConfigError("model is required")
+            cfg.model = model
+            agentconfig_mod.save(cfg)
+        elif action == "local":
+            cfg.kind = "local"
+            cfg.model = (payload.get("model") or "").strip()
+            cfg.base_url = (payload.get("base_url") or "").strip()
+            cfg.api = (payload.get("api") or "openai-completions").strip()
+            cfg.provider = ""
+            key = (payload.get("key") or "").strip()
+            if key:
+                agentconfig_mod.set_key(key)
+            agentconfig_mod.save(cfg)
+        elif action == "cloud":
+            cfg.kind = "cloud"
+            cfg.provider = (payload.get("provider") or "").strip()
+            cfg.model = (payload.get("model") or "").strip()
+            cfg.base_url = (payload.get("base_url") or "").strip()
+            preset = agentconfig_mod.CLOUD_PROVIDERS.get(cfg.provider, {})
+            cfg.api = (payload.get("api") or preset.get("api") or "openai-completions").strip()
+            key = (payload.get("key") or "").strip()
+            if key:
+                agentconfig_mod.set_key(key)
+            agentconfig_mod.save(cfg)
+        elif action == "apply":
+            agentconfig_mod.apply_to_pi()
+        else:
+            raise agentconfig_mod.AgentConfigError(f"unknown action {action!r}")
+
+        # Reload so the returned state reflects what is now on disk.
+        try:
+            cfg = agentconfig_mod.load()
+        except agentconfig_mod.AgentConfigError:
+            cfg = agentconfig_mod.AgentConfig()
+        self.bus.publish(
+            "agent.configured",
+            agent_kind=cfg.kind,
+            provider=cfg.provider,
+            model=cfg.model,
+            applied_ok=cfg.public()["applied"]["ok"],
+        )
+        return self.agent_config()
 
     def chat_answer(self, payload: dict) -> dict:
         if not self.allow_write:
@@ -962,6 +1065,22 @@ def _plugin_names() -> list[str]:
     return sorted(names)
 
 
+def _cloud_presets() -> list[dict]:
+    """The cloud provider list the UI renders, without leaking anything secret."""
+    return [
+        {"id": pid, "label": p["label"], "env": p["env"], "api": p["api"]}
+        for pid, p in agentconfig_mod.CLOUD_PROVIDERS.items()
+    ]
+
+
+def _local_presets() -> list[dict]:
+    """The local-server presets the UI offers in its dropdown."""
+    return [
+        {"id": pid, "label": p["label"], "baseUrl": p["baseUrl"]}
+        for pid, p in agentconfig_mod.LOCAL_PRESETS.items()
+    ]
+
+
 def runner_argv(project, stage, params) -> list[str]:
     from .. import runner
     from .. import policy
@@ -1055,6 +1174,8 @@ def make_handler(app: App):
                     return self._json(app.settings(project, root_id))
                 if path == "/api/chat":
                     return self._json(app.chat_status())
+                if path == "/api/agent":
+                    return self._json(app.agent_config())
                 if path == "/api/notes":
                     return self._json(app.notes(project, root_id))
                 if path.startswith("/api/notes/"):
@@ -1134,6 +1255,8 @@ def make_handler(app: App):
                     return self._json(app.add_member(body))
                 if path == "/api/chat":
                     return self._json(app.chat(body))
+                if path == "/api/agent":
+                    return self._json(app.save_agent_config(body))
                 if path == "/api/chat/answer":
                     return self._json(app.chat_answer(body))
                 if path == "/api/chat/abort":
@@ -1191,6 +1314,8 @@ def make_handler(app: App):
             except proposal_mod.ProposalError as exc:
                 return self._json({"error": str(exc)}, 422)
             except config_mod.ConfigError as exc:
+                return self._json({"error": str(exc)}, 422)
+            except agentconfig_mod.AgentConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
             except ReadOnly as exc:
                 return self._json({"error": str(exc)}, 403)

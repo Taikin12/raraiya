@@ -1042,6 +1042,7 @@ function renderOpsList() {
 /* ---------------------------------------------------------------- settings */
 
 const cfg = { state: null, view: "form" };
+const agent = { data: null };
 
 async function loadSettings() {
   cfg.state = await api(`${API}/settings`);
@@ -1054,6 +1055,191 @@ async function loadSettings() {
     b.classList.toggle("active", b.dataset.view === cfg.view));
   $("#settings-form").hidden = cfg.view !== "form";
   $("#settings-raw").hidden = cfg.view !== "raw";
+  await loadAgentConfig();
+}
+
+async function loadAgentConfig() {
+  try {
+    agent.data = await api(`${API}/agent`);
+    renderAgentForm();
+  } catch (err) {
+    toast(`エージェント設定の読み込みに失敗: ${err.message}`);
+  }
+}
+
+function renderAgentForm() {
+  if (!agent.data) return;
+  const { config, probe, cloud, local, agent: agentStatus } = agent.data;
+  const statusEl = $("#agent-status");
+  const kindLabel = config.kind === "none" ? "未設定" : config.kind === "cloud" ? "クラウド" : "ローカル";
+  const connected = agentStatus.connected ? "接続中" : "未接続";
+  const connectedClass = agentStatus.connected ? "agent-connected" : "agent-disconnected";
+  statusEl.innerHTML = `
+    <span class="agent-status-line">
+      <strong>種類:</strong> ${esc(kindLabel)}
+      ${config.model ? ` / <strong>モデル:</strong> ${esc(config.model)}` : ""}
+      <span class="tag ${connectedClass}">${esc(connected)}</span>
+    </span>
+  `;
+
+  const warningEl = $("#agent-warning");
+  if (config.applied && !config.applied.ok && config.applied.reason) {
+    warningEl.textContent = config.applied.reason;
+    warningEl.hidden = false;
+  } else {
+    warningEl.hidden = true;
+  }
+
+  // Populate cloud presets.
+  const cloudProvider = $("#agent-cloud-provider");
+  cloudProvider.innerHTML = cloud.map((p) =>
+    `<option value="${esc(p.id)}" ${p.id === config.provider ? "selected" : ""}>${esc(p.label)}</option>`
+  ).join("");
+
+  // Populate local presets.
+  const localPreset = $("#agent-local-preset");
+  localPreset.innerHTML = local.map((p) =>
+    `<option value="${esc(p.id)}" data-url="${esc(p.baseUrl)}">${esc(p.label)}</option>`
+  ).join("");
+
+  // Fill form fields.
+  $("#agent-cloud-model").value = config.kind === "cloud" ? config.model : "";
+  $("#agent-cloud-key").value = "";
+  $("#agent-cloud-key-status").textContent = config.has_key ? "設定済み" : "";
+  $("#agent-local-url").value = config.kind === "local" ? config.base_url : "";
+  $("#agent-local-model").value = config.kind === "local" ? config.model : "";
+  $("#agent-local-key").value = "";
+
+  // Set radio buttons.
+  const radios = document.querySelectorAll('input[name="agent-kind"]');
+  radios.forEach((r) => {
+    r.checked = r.value === config.kind;
+  });
+  toggleAgentKind(config.kind);
+
+  // Show/hide readonly hint.
+  const form = $("#agent-form");
+  if (agent.data.writable === false) {
+    form.querySelectorAll("input, select, button").forEach((el) => el.disabled = true);
+    const hint = document.createElement("p");
+    hint.className = "dim small";
+    hint.textContent = "読み取り専用モードです。";
+    if (!form.querySelector(".agent-readonly-hint")) {
+      hint.classList.add("agent-readonly-hint");
+      form.appendChild(hint);
+    }
+  }
+}
+
+function toggleAgentKind(kind) {
+  $("#agent-cloud").hidden = kind !== "cloud";
+  $("#agent-local").hidden = kind !== "local";
+  $("#agent-local-hint").hidden = kind !== "local";
+}
+
+async function saveAgentConfig(action, extra = {}) {
+  const saveBtn = $("#agent-save");
+  const probeBtn = $("#agent-probe");
+  const clearKeyBtn = $("#agent-clear-key");
+  const clearBtn = $("#agent-clear");
+  const buttons = [saveBtn, probeBtn, clearKeyBtn, clearBtn];
+  buttons.forEach((b) => b.disabled = true);
+  try {
+    const body = { action, ...extra };
+    if (action === "cloud") {
+      body.provider = $("#agent-cloud-provider").value;
+      body.model = $("#agent-cloud-model").value.trim();
+      const key = $("#agent-cloud-key").value.trim();
+      if (key) body.key = key;
+    } else if (action === "local") {
+      body.base_url = $("#agent-local-url").value.trim();
+      body.model = $("#agent-local-model").value.trim();
+      const key = $("#agent-local-key").value.trim();
+      if (key) body.key = key;
+    }
+    agent.data = await api(`${API}/agent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    renderAgentForm();
+    toast("エージェント設定を保存しました");
+  } catch (err) {
+    toast(`保存に失敗: ${err.message}`);
+  } finally {
+    buttons.forEach((b) => b.disabled = false);
+  }
+}
+
+async function probeAgent() {
+  const probeBtn = $("#agent-probe");
+  probeBtn.disabled = true;
+  const resultEl = $("#agent-probe-result");
+  resultEl.textContent = "確認中…";
+  try {
+    // First apply to Pi's settings, then re-read.
+    await api(`${API}/agent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "apply" }),
+    });
+    agent.data = await api(`${API}/agent`);
+    const { probe } = agent.data;
+    if (probe.ok) {
+      resultEl.innerHTML = `<span class="agent-probe-ok">✓ ${esc(probe.note || probe.http || "接続可能")}</span>`;
+    } else {
+      resultEl.innerHTML = `<span class="agent-probe-err">✗ ${esc(probe.error || "接続不可")}</span>`;
+    }
+    renderAgentForm();
+  } catch (err) {
+    resultEl.innerHTML = `<span class="agent-probe-err">✗ ${esc(err.message)}</span>`;
+  } finally {
+    probeBtn.disabled = false;
+  }
+}
+
+function initAgentForm() {
+  const form = $("#agent-form");
+  if (!form) return;
+
+  // Radio buttons toggle the kind.
+  form.querySelectorAll('input[name="agent-kind"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (radio.checked) toggleAgentKind(radio.value);
+    });
+  });
+
+  // Local preset fills the URL.
+  $("#agent-local-preset").addEventListener("change", (ev) => {
+    const opt = ev.target.selectedOptions[0];
+    if (opt && opt.dataset.url) {
+      $("#agent-local-url").value = opt.dataset.url;
+    }
+  });
+
+  // Buttons.
+  $("#agent-save").addEventListener("click", () => {
+    const kind = document.querySelector('input[name="agent-kind"]:checked')?.value;
+    if (!kind) {
+      toast("種類を選択してください");
+      return;
+    }
+    void saveAgentConfig(kind);
+  });
+
+  $("#agent-probe").addEventListener("click", () => void probeAgent());
+
+  $("#agent-clear-key").addEventListener("click", () => {
+    if (confirm("キーを削除しますか？")) {
+      void saveAgentConfig("clear-key");
+    }
+  });
+
+  $("#agent-clear").addEventListener("click", () => {
+    if (confirm("エージェント設定をすべて解除しますか？")) {
+      void saveAgentConfig("clear");
+    }
+  });
 }
 
 function field(label, name, value, type = "text", attrs = "") {
@@ -1235,6 +1421,8 @@ function initSettings() {
   });
 
   $("#raw-save").onclick = () => void saveRawToml();
+
+  initAgentForm();
 }
 
 /* ---------------------------------------------------------------- chat */

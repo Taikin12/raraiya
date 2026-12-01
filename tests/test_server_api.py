@@ -398,3 +398,118 @@ def test_cite_resolves_from_populated_cache(server):
     assert "ABCD1234" in result["resolved"]
     assert result["unresolved"] == []
     assert result["bibliography"]
+
+
+# ---------------------------------------------------------------- agent config
+
+
+@pytest.fixture()
+def isolated_config(tmp_path, monkeypatch):
+    """Keep agent config off the real ~/.mi-harness and ~/.pi/agent."""
+    from mi import nodes as nodes_mod
+    from mi import agentconfig as agentconfig_mod
+    # CONFIG_DIR is a module-level constant, so patch it directly.
+    new_config_dir = tmp_path / "mi-config"
+    monkeypatch.setattr(nodes_mod, "CONFIG_DIR", new_config_dir)
+    monkeypatch.setattr(agentconfig_mod, "CONFIG_DIR", new_config_dir)
+    monkeypatch.setenv("MI_CONFIG_DIR", str(new_config_dir))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi-agent"))
+    return tmp_path
+
+
+def test_agent_get_returns_shape_without_key(server, isolated_config):
+    client, _app, _tmp = server
+    data = client.get("/api/agent")
+    assert data["config"]["kind"] == "none"
+    # The config should have has_key but not the actual key value.
+    assert "has_key" in data["config"]
+    assert "key_env" in data["config"]
+    # There should be no field named "key" with a value.
+    assert "key" not in data["config"] or data["config"].get("key") == ""
+    assert isinstance(data["cloud"], list) and data["cloud"]
+    assert isinstance(data["local"], list) and data["local"]
+    assert "connected" in data["agent"]
+
+
+def test_agent_post_local_persists_and_hides_key(server, isolated_config):
+    client, _app, _tmp = server
+    secret = "sk-test-local-key-12345"
+    data = client.post("/api/agent", {
+        "action": "local",
+        "model": "qwen2.5-coder:7b",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "api": "openai-completions",
+        "key": secret,
+    })
+    assert data["config"]["kind"] == "local"
+    assert data["config"]["model"] == "qwen2.5-coder:7b"
+    assert data["config"]["has_key"] is True
+    # The key must never appear in the response.
+    assert secret not in json.dumps(data)
+    # models.json must exist under PI_CODING_AGENT_DIR.
+    models_json = isolated_config / "pi-agent" / "models.json"
+    assert models_json.is_file()
+
+
+def test_agent_post_cloud_with_key_has_key_true(server, isolated_config):
+    client, _app, _tmp = server
+    secret = "sk-cloud-secret-xyz"
+    data = client.post("/api/agent", {
+        "action": "cloud",
+        "provider": "openai",
+        "model": "gpt-5",
+        "key": secret,
+    })
+    assert data["config"]["kind"] == "cloud"
+    assert data["config"]["provider"] == "openai"
+    assert data["config"]["has_key"] is True
+    # The key must never appear in the response.
+    assert secret not in json.dumps(data)
+
+
+def test_agent_post_foreign_models_json_is_not_error(server, isolated_config):
+    client, _app, _tmp = server
+    # Write a foreign models.json (no __raraiya marker).
+    pi_dir = isolated_config / "pi-agent"
+    pi_dir.mkdir(parents=True)
+    (pi_dir / "models.json").write_text('{"providers": {"manual": {}}}')
+    data = client.post("/api/agent", {
+        "action": "cloud",
+        "provider": "openai",
+        "model": "gpt-5",
+        "key": "sk-test",
+    })
+    # The save succeeds, but applied.ok is false and applied.foreign is true.
+    assert data["config"]["kind"] == "cloud"
+    assert data["config"]["applied"]["ok"] is False
+    assert data["config"]["applied"]["foreign"] is True
+
+
+def test_agent_post_bad_action_is_400(server, isolated_config):
+    client, _app, _tmp = server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/agent", {"action": "bogus"})
+    assert exc.value.status == 400 or exc.value.status == 422
+
+
+def test_agent_post_read_only_is_403(readonly_server, isolated_config):
+    client, _app, _tmp = readonly_server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/agent", {"action": "clear"})
+    assert exc.value.status == 403
+    assert "read-only" in str(exc.value).lower()
+
+
+def test_agent_round_trip(server, isolated_config):
+    client, _app, _tmp = server
+    # Save a local config.
+    client.post("/api/agent", {
+        "action": "local",
+        "model": "llama3",
+        "base_url": "http://127.0.0.1:8080/v1",
+    })
+    # GET returns the same config.
+    data = client.get("/api/agent")
+    assert data["config"]["kind"] == "local"
+    assert data["config"]["model"] == "llama3"
+    assert data["config"]["base_url"] == "http://127.0.0.1:8080/v1"

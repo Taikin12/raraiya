@@ -410,6 +410,7 @@ mi run dft --items 4
 | `mi jobs [--submit S] [--watch ID] [--cancel ID]` | サーバのジョブ |
 | `mi files {ls,cat,write}` | サーバ越しのファイル閲覧・編集 |
 | `mi chat [MSG...] [--status] [--abort]` | 組込エージェント |
+| `mi agent [cloud\|local\|key\|apply]` | エージェントが使うモデルとキー |
 | `mi settings` | オーケストレーション設定 |
 | `mi curate <csv>` | CSV をレコードに正規化する |
 | `mi cite [--check\|--refresh]` | Zotero に対して出典を解決する |

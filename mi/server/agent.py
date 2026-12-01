@@ -90,6 +90,11 @@ class RpcAgent:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
         argv = shlex.split(self.command)
+        # The agent needs the API key, and it must not be in argv (visible in
+        # `ps`) or in models.json. agentconfig puts it in the child environment.
+        from .. import agentconfig
+
+        env = agentconfig.agent_env()
         try:
             self._proc = subprocess.Popen(
                 argv,
@@ -99,6 +104,7 @@ class RpcAgent:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                env=env,
             )
         except FileNotFoundError as exc:
             self._last_error = f"agent command not found: {argv[0]}"

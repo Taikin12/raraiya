@@ -469,6 +469,33 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   background: var(--bg); color: var(--fg); tab-size: 2;
 }
 
+/* ---------------------------------------------------------------- agent config */
+
+.agent-status { margin-bottom: 8px; }
+.agent-status-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.agent-connected { color: var(--color-semantic-success-1); }
+.agent-disconnected { color: var(--dim); }
+.agent-warning {
+  padding: 8px 12px; margin-bottom: 8px; font-size: 12px;
+  background: var(--color-semantic-warning-1); color: var(--fg);
+  border: 1px solid var(--color-semantic-warning-1); border-radius: var(--border-radius-8);
+}
+.agent-kind {
+  border: 1px solid var(--line); border-radius: var(--border-radius-8);
+  padding: 8px 12px; margin-bottom: 12px;
+}
+.agent-kind legend { font-size: 12px; color: var(--dim); padding: 0 4px; }
+.agent-kind-opt {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: 16px;
+  font-size: 13px; cursor: pointer;
+}
+.agent-cloud, .agent-local { margin-bottom: 12px; }
+.agent-key-status { margin-left: 8px; font-size: 11px; }
+.agent-hint { margin-top: 8px; font-size: 11px; line-height: 1.5; }
+.agent-probe { margin-top: 8px; font-size: 12px; }
+.agent-probe-ok { color: var(--color-semantic-success-1); }
+.agent-probe-err { color: var(--color-semantic-error-1); }
+
 /* ---------------------------------------------------------------- workspace switch */
 
 .ws-btn {

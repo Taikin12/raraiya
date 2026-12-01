@@ -162,6 +162,63 @@
       </div>
       <div id="settings-form">
         <section class="cfg-section">
+          <h3 id="agent-h">エージェント</h3>
+          <div class="agent-status" id="agent-status" aria-live="polite"></div>
+          <div class="agent-warning" id="agent-warning" hidden role="alert"></div>
+          <div class="agent-form" id="agent-form">
+            <fieldset class="agent-kind">
+              <legend>種類</legend>
+              <label class="agent-kind-opt">
+                <input type="radio" name="agent-kind" value="cloud" />
+                <span>クラウド</span>
+              </label>
+              <label class="agent-kind-opt">
+                <input type="radio" name="agent-kind" value="local" />
+                <span>ローカル（OpenAI 互換）</span>
+              </label>
+            </fieldset>
+            <div class="agent-cloud" id="agent-cloud" hidden>
+              <label class="cfg-field"><span>プロバイダ</span>
+                <select id="agent-cloud-provider"></select>
+              </label>
+              <label class="cfg-field"><span>モデル</span>
+                <input id="agent-cloud-model" type="text" placeholder="gpt-5" />
+              </label>
+              <label class="cfg-field"><span>API キー</span>
+                <input id="agent-cloud-key" type="password" placeholder="sk-…" autocomplete="off" />
+                <span class="agent-key-status dim small" id="agent-cloud-key-status"></span>
+              </label>
+            </div>
+            <div class="agent-local" id="agent-local" hidden>
+              <label class="cfg-field"><span>サーバ</span>
+                <select id="agent-local-preset"></select>
+              </label>
+              <label class="cfg-field"><span>URL</span>
+                <input id="agent-local-url" type="text" placeholder="http://127.0.0.1:11434/v1" />
+              </label>
+              <label class="cfg-field"><span>モデル</span>
+                <input id="agent-local-model" type="text" placeholder="qwen2.5-coder:7b" />
+              </label>
+              <label class="cfg-field"><span>キー（省略可）</span>
+                <input id="agent-local-key" type="password" placeholder="多くのローカルサーバでは不要" autocomplete="off" />
+              </label>
+            </div>
+            <div class="cfg-actions">
+              <button class="btn primary" type="button" id="agent-save">保存</button>
+              <button class="btn" type="button" id="agent-probe">疎通確認</button>
+              <button class="btn" type="button" id="agent-clear-key">キーを削除</button>
+              <button class="btn" type="button" id="agent-clear">設定を解除</button>
+            </div>
+            <p class="dim small agent-hint">
+              キーは ~/.mi-harness/agent.key (0600) に保存され、エージェントの環境変数経由で渡されます。models.json には書かれません。
+            </p>
+            <p class="dim small agent-hint" id="agent-local-hint" hidden>
+              例: Ollama は http://127.0.0.1:11434/v1
+            </p>
+            <div class="agent-probe" id="agent-probe-result" aria-live="polite"></div>
+          </div>
+        </section>
+        <section class="cfg-section">
           <h3>プロジェクト</h3>
           <div class="cfg-grid" id="cfg-project"></div>
         </section>
