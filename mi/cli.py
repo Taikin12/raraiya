@@ -411,6 +411,17 @@ def cmd_agent(args) -> int:
         print(f"  models.json: {models} {'(あり)' if models.is_file() else '(なし)'}")
         return 0
 
+    if action == "models":
+        result = ac.probe(models=True)
+        if args.json:
+            emit(result, True)
+            return 0 if result.get("ok") else 1
+        for name in result.get("models") or []:
+            print(name)
+        if not result.get("ok"):
+            print(result.get("error") or "取得できません", file=sys.stderr)
+        return 0 if result.get("ok") else 1
+
     if action in ("show", "providers"):
         if action == "providers":
             rows = [{"name": k, **v} for k, v in ac.CLOUD_PROVIDERS.items()]
@@ -473,9 +484,9 @@ def cmd_agent(args) -> int:
         current.api = args.api
         if args.model:
             current.model = args.model
-        if not current.model:
-            print("usage: mi agent local --model <id> [--base-url http://127.0.0.1:11434/v1]", file=sys.stderr)
-            return 2
+        # A model is not required: connect first, list what the endpoint serves
+        # with `mi agent models`, then pick. Forcing the id up front made the
+        # first step impossible.
     elif action == "key":
         secret = args.key
         if not secret and not sys.stdin.isatty():
@@ -1486,7 +1497,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("agent", help="configure the model the embedded agent uses")
     s.add_argument("action", nargs="?", default="show",
-                   choices=["show", "set", "cloud", "local", "key", "clear", "apply", "providers"])
+                   choices=["show", "set", "cloud", "local", "key", "clear", "apply",
+                            "providers", "models"])
     # The model is a flag, not a positional: argparse cannot mix an optional
     # positional (nargs="*") with options after it, and `mi agent cloud
     # --provider openai <model>` is the natural order to type.

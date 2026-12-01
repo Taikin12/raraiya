@@ -428,6 +428,15 @@ class App:
 
     # -------------------------------------------------- agent config
 
+    def agent_models(self) -> dict:
+        """Ask the configured endpoint what models it serves.
+
+        A 401 is a result (ok False with the status), not an exception: the
+        point of pressing the button is to find out.
+        """
+        from .. import agentconfig as agentconfig_mod
+        return agentconfig_mod.probe(models=True)
+
     def agent_config(self) -> dict:
         """The agent's model choice, plus the presets the UI needs to render.
 
@@ -1176,6 +1185,8 @@ def make_handler(app: App):
                     return self._json(app.chat_status())
                 if path == "/api/agent":
                     return self._json(app.agent_config())
+                if path == "/api/agent/models":
+                    return self._json(app.agent_models())
                 if path == "/api/notes":
                     return self._json(app.notes(project, root_id))
                 if path.startswith("/api/notes/"):

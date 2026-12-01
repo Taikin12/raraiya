@@ -1070,17 +1070,20 @@ async function loadAgentConfig() {
 // A "custom" kind is a cloud entry with a URL we did not know about: Pi needs
 // baseUrl + api for any provider id it does not ship, so the form asks for both
 // and the server stores it as kind="cloud" with an unknown provider id.
-const AGENT_KIND_LABEL = { none: "未設定", cloud: "クラウド", local: "ローカル", custom: "その他" };
+const AGENT_KIND_LABEL = { none: "未設定", cloud: "クラウド", local: "ローカル" };
+// The provider list ends with this sentinel; choosing it reveals the URL
+// fields. One list instead of a third radio: "which endpoint" is one
+// question, and three radio buttons made it look like two.
+const AGENT_OTHER = "__other__";
 
 function renderAgentForm() {
   if (!agent.data) return;
   const { config, probe, cloud, local, agent: agentStatus } = agent.data;
   const statusEl = $("#agent-status");
-  // A cloud config whose provider is not one we ship was entered by URL, so
-  // the radio should show その他 rather than an empty cloud provider.
+  // A cloud config whose provider is not one we ship was entered by URL.
   const isCustom = config.kind === "cloud" && config.base_url
     && !cloud.some((p) => p.id === config.provider);
-  const shownKind = isCustom ? "custom" : config.kind;
+  const shownKind = config.kind;
   const kindLabel = AGENT_KIND_LABEL[shownKind] || "未設定";
   const connected = agentStatus.connected ? "接続中" : "未接続";
   const connectedClass = agentStatus.connected ? "agent-connected" : "agent-disconnected";
@@ -1103,8 +1106,8 @@ function renderAgentForm() {
   // Populate cloud presets.
   const cloudProvider = $("#agent-cloud-provider");
   cloudProvider.innerHTML = cloud.map((p) =>
-    `<option value="${esc(p.id)}" ${p.id === config.provider ? "selected" : ""}>${esc(p.label)}</option>`
-  ).join("");
+    `<option value="${esc(p.id)}" ${p.id === config.provider && !isCustom ? "selected" : ""}>${esc(p.label)}</option>`
+  ).join("") + `<option value="${AGENT_OTHER}" ${isCustom ? "selected" : ""}>その他（URL を直接指定）</option>`;
 
   // Populate local presets.
   const localPreset = $("#agent-local-preset");
@@ -1113,7 +1116,7 @@ function renderAgentForm() {
   ).join("");
 
   // Fill form fields.
-  $("#agent-cloud-model").value = config.kind === "cloud" ? config.model : "";
+  $("#agent-cloud-model").value = config.kind === "cloud" ? (config.model || "") : "";
   $("#agent-cloud-key").value = "";
   $("#agent-cloud-key-status").textContent = config.has_key ? "設定済み" : "";
   $("#agent-local-url").value = config.kind === "local" ? config.base_url : "";
@@ -1122,8 +1125,7 @@ function renderAgentForm() {
   $("#agent-custom-provider").value = isCustom ? config.provider : "";
   $("#agent-custom-url").value = isCustom ? config.base_url : "";
   $("#agent-custom-api").value = isCustom ? (config.api || "openai-completions") : "openai-completions";
-  $("#agent-custom-model").value = isCustom ? config.model : "";
-  $("#agent-custom-key").value = "";
+  $("#agent-custom-fields").hidden = !isCustom;
 
   // Set radio buttons.
   const radios = document.querySelectorAll('input[name="agent-kind"]');
@@ -1150,7 +1152,8 @@ function toggleAgentKind(kind) {
   $("#agent-cloud").hidden = kind !== "cloud";
   $("#agent-local").hidden = kind !== "local";
   $("#agent-local-hint").hidden = kind !== "local";
-  $("#agent-custom").hidden = kind !== "custom";
+  $("#agent-custom-fields").hidden =
+    $("#agent-cloud-provider").value !== AGENT_OTHER;
 }
 
 async function saveAgentConfig(action, extra = {}) {
@@ -1163,17 +1166,16 @@ async function saveAgentConfig(action, extra = {}) {
   try {
     const body = { action, ...extra };
     if (action === "cloud") {
-      body.provider = $("#agent-cloud-provider").value;
+      const picked = $("#agent-cloud-provider").value;
+      body.provider = picked === AGENT_OTHER
+        ? $("#agent-custom-provider").value.trim()
+        : picked;
+      if (picked === AGENT_OTHER) {
+        body.base_url = $("#agent-custom-url").value.trim();
+        body.api = $("#agent-custom-api").value;
+      }
       body.model = $("#agent-cloud-model").value.trim();
       const key = $("#agent-cloud-key").value.trim();
-      if (key) body.key = key;
-    } else if (action === "custom") {
-      body.action = "cloud";
-      body.provider = $("#agent-custom-provider").value.trim();
-      body.base_url = $("#agent-custom-url").value.trim();
-      body.api = $("#agent-custom-api").value;
-      body.model = $("#agent-custom-model").value.trim();
-      const key = $("#agent-custom-key").value.trim();
       if (key) body.key = key;
     } else if (action === "local") {
       body.base_url = $("#agent-local-url").value.trim();
@@ -1252,6 +1254,40 @@ function initAgentForm() {
   });
 
   $("#agent-probe").addEventListener("click", () => void probeAgent());
+
+  // "connect first, pick a model second": save what is on screen, ask the
+  // endpoint what it serves, and fill the datalist. Empty model is allowed, so
+  // this works before you know the id.
+  const listModels = async (button, note) => {
+    button.disabled = true;
+    note.textContent = "取得中…";
+    try {
+      const kind = document.querySelector('input[name="agent-kind"]:checked')?.value || "cloud";
+      await saveAgentConfig(kind);
+      const got = await api(`${API}/agent/models`);
+      const ids = got.models || [];
+      $("#agent-model-options").innerHTML = ids.map((m) => `<option value="${esc(m)}"></option>`).join("");
+      note.textContent = ids.length
+        ? `${ids.length} 件。入力欄で選択できます。`
+        : "一覧を返さないエンドポイントです。モデル名を直接入力してください。";
+      if (ids.length && !$("#" + (kind === "local" ? "agent-local-model" : "agent-cloud-model")).value) {
+        note.textContent += " 候補: " + ids.slice(0, 3).join(", ");
+      }
+    } catch (err) {
+      note.textContent = "";
+      toast(`取得に失敗: ${err.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  $("#agent-list-models").addEventListener("click", () =>
+    void listModels($("#agent-list-models"), $("#agent-models-note")));
+  $("#agent-list-models-local").addEventListener("click", () =>
+    void listModels($("#agent-list-models-local"), $("#agent-models-note-local")));
+
+  $("#agent-cloud-provider").addEventListener("change", () => {
+    $("#agent-custom-fields").hidden = $("#agent-cloud-provider").value !== AGENT_OTHER;
+  });
 
   $("#agent-clear-key").addEventListener("click", () => {
     if (confirm("キーを削除しますか？")) {

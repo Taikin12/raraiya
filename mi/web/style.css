@@ -489,9 +489,11 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   display: inline-flex; align-items: center; gap: 6px; margin-right: 16px;
   font-size: 13px; cursor: pointer;
 }
-.agent-cloud, .agent-custom,
+.agent-cloud, .agent-custom-fields,
 .agent-local { margin-bottom: 12px; }
 .agent-key-status { margin-left: 8px; font-size: 11px; }
+.agent-model-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-model-row .btn { font-size: 12px; padding: 4px 10px; }
 .agent-hint { margin-top: 8px; font-size: 11px; line-height: 1.5; }
 .agent-probe { margin-top: 8px; font-size: 12px; }
 .agent-probe-ok { color: var(--color-semantic-success-1); }

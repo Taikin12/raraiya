@@ -108,6 +108,9 @@ class AgentConfig:
     def describe(self) -> str:
         if self.kind == "none":
             return "未設定"
+        where = self.base_url if self.kind == "local" else self.provider
+        if not self.model:
+            return f"{where}（モデル未選択）"
         if self.kind == "local":
             return f"{self.model} @ {self.base_url}"
         return f"{self.provider}/{self.model}"
@@ -141,12 +144,18 @@ def save(config: AgentConfig) -> AgentConfig:
 
 
 def validate(config: AgentConfig) -> None:
+    """Check the parts that must be consistent; allow an incomplete setup.
+
+    A model id is NOT required. The natural order of work is "connect to the
+    provider, then find out what models it serves, then pick one" — and the
+    first step used to be impossible, because saving a provider with no model
+    failed validation. ``ready`` reports whether the setup is complete; the
+    file is allowed to hold a half-finished one.
+    """
     if config.kind not in ("none", "cloud", "local"):
         raise AgentConfigError(f"unknown kind {config.kind!r}")
     if config.kind == "none":
         return
-    if not config.model:
-        raise AgentConfigError("model is required")
     if config.kind == "local":
         if not config.base_url:
             raise AgentConfigError("a local endpoint needs a base_url")
@@ -188,6 +197,17 @@ def models_json_path() -> Path:
     return base / "models.json"
 
 
+def _model_list(config: AgentConfig) -> list[dict]:
+    """Every model this provider should expose.
+
+    Empty is allowed: a provider can be saved before you know what it serves,
+    and Pi only needs the list by the time you actually run something.
+    """
+    ids = [config.model] if config.model else []
+    ids += [m for m in config.extra_models if m and m not in ids]
+    return [{"id": m, "name": m} for m in ids]
+
+
 def provider_entry(config: AgentConfig) -> dict:
     """The single provider block that describes this configuration."""
     if config.kind == "local":
@@ -196,8 +216,7 @@ def provider_entry(config: AgentConfig) -> dict:
             "baseUrl": config.base_url,
             "api": config.api or "openai-completions",
             "apiKey": f"${KEY_ENV}",
-            "models": [{"id": config.model, "name": config.model}]
-            + [{"id": m, "name": m} for m in config.extra_models if m and m != config.model],
+            "models": _model_list(config),
         }
     provider = config.provider
     entry: dict = {"apiKey": f"${KEY_ENV}"}
@@ -205,9 +224,7 @@ def provider_entry(config: AgentConfig) -> dict:
         entry["api"] = config.api
     if config.base_url:
         entry["baseUrl"] = config.base_url
-    entry["models"] = [{"id": config.model, "name": config.model}] + [
-        {"id": m, "name": m} for m in config.extra_models if m and m != config.model
-    ]
+    entry["models"] = _model_list(config)
     entry["name"] = CLOUD_PROVIDERS.get(provider, {}).get("label", provider)
     return entry
 
@@ -291,15 +308,22 @@ def agent_env(base: dict | None = None) -> dict:
 
 
 def settings_overrides() -> dict:
-    """Keys to merge into Pi's settings.json so it starts on this model."""
+    """Keys to merge into Pi's settings.json so it starts on this provider.
+
+    Only ``defaultModel`` is conditional. A provider can be chosen before its
+    models are known, and writing ``defaultModel: ""`` would make Pi start on
+    nothing and look broken; leaving the key out lets Pi ask.
+    """
     try:
         config = load()
     except AgentConfigError:
         return {}
-    if config.kind == "none" or not config.model:
+    if config.kind == "none":
         return {}
     provider = config.provider if config.kind == "cloud" else "raraiya-local"
-    out = {"defaultProvider": provider, "defaultModel": config.model}
+    out = {"defaultProvider": provider}
+    if config.model:
+        out["defaultModel"] = config.model
     return out
 
 
@@ -326,30 +350,69 @@ def apply_to_pi() -> list[str]:
     return changed
 
 
-def probe(env: dict | None = None) -> dict:
-    """Is the local endpoint reachable? Never raises, never blocks for long."""
+def _key_header(config: AgentConfig) -> list[str]:
+    """Authorization for a probe, from the stored key. Never printed."""
+    if not config.has_key():
+        return []
+    secret = read_key().strip()
+    if not secret:
+        return []
+    return ["-H", f"Authorization: Bearer {secret}"]
+
+
+def probe(env: dict | None = None, *, models: bool = False) -> dict:
+    """Is the endpoint reachable, and what does it serve?
+
+    The model list matters more than the status code: the natural order is
+    "connect, then choose a model", and without a list the only way to fill
+    that field is to already know the answer.
+
+    Never raises; a 401 is a result, not an exception.
+    """
     try:
         config = load()
     except AgentConfigError as exc:
         return {"ok": False, "error": str(exc)}
     if config.kind == "none":
         return {"ok": False, "error": "未設定"}
-    if config.kind == "cloud":
-        return {"ok": True, "note": "クラウド（到達性は問い合わせ時に判定）"}
+    # A cloud provider with no URL is reached through Pi's own knowledge of it;
+    # we cannot ask it anything without calling out with the user's key, which
+    # is the agent's job at request time, not ours here.
+    if config.kind == "cloud" and not config.base_url:
+        return {"ok": True, "note": "クラウド（到達性は問い合わせ時に判定）",
+                "models": _model_list(config) and [m["id"] for m in _model_list(config)]}
+    if not config.base_url:
+        return {"ok": False, "error": "URL がありません"}
     if shutil.which("curl") is None:
         return {"ok": True, "note": "curl がないため未確認"}
     url = config.base_url.rstrip("/") + "/models"
+    args = ["curl", "-fsS", "--max-time", "4", "-w", "\n%{http_code}", *(_key_header(config) if models else []), url]
     try:
-        proc = subprocess.run(
-            ["curl", "-fsS", "--max-time", "3", "-o", "/dev/null", "-w", "%{http_code}", url],
-            capture_output=True, text=True, timeout=5,
-        )
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=6)
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "error": str(exc)}
-    code = (proc.stdout or "").strip()
-    if proc.returncode == 0 and code.startswith("2"):
-        return {"ok": True, "http": code}
-    return {"ok": False, "http": code or None, "error": (proc.stderr or "").strip()[:200]}
+    body = proc.stdout or ""
+    code = body.strip().splitlines()[-1] if body.strip() else ""
+    ok = proc.returncode == 0 and code.startswith("2")
+    out: dict = {"ok": ok, "http": code or None}
+    if not ok:
+        out["error"] = (proc.stderr or "").strip()[:200]
+    if models:
+        listed: list[str] = []
+        try:
+            payload = json.loads(body.rsplit(code, 1)[0]) if ok else {}
+            items = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(items, list):
+                listed = [str(i.get("id")) for i in items if isinstance(i, dict) and i.get("id")]
+        except (ValueError, TypeError):
+            pass
+        if not listed:
+            # Anthropic-style endpoints answer /v1/models with {"data": [...]}
+            # too; an empty list here means it does not implement the route at
+            # all, which is common and not an error worth surfacing.
+            listed = [m["id"] for m in _model_list(config)]
+        out["models"] = listed[:200]
+    return out
 
 
 def status() -> dict:

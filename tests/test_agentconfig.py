@@ -444,3 +444,80 @@ def test_custom_provider_with_url_is_written_like_any_other():
     assert entry["api"] == "anthropic-messages"
     assert entry["apiKey"] == "$RARAIYA_AGENT_KEY"
     assert [m["id"] for m in entry["models"]] == ["claude-x"]
+
+
+# ------------------------------------------- connect first, choose a model later
+
+def test_a_provider_can_be_saved_before_you_know_the_model():
+    """The natural order is connect -> list models -> pick.
+
+    Requiring the model up front made the first step impossible: you cannot ask
+    an endpoint what it serves until it is saved, and you could not save it
+    until you had already answered.
+    """
+    from mi import agentconfig as ac
+
+    cfg = ac.AgentConfig(kind="local", base_url="http://127.0.0.1:11434/v1", model="")
+    ac.save(cfg)                      # must not raise
+    assert ac.load().model == ""
+
+    data = json.loads(ac.models_json_path().read_text())
+    entry = data["providers"]["raraiya-local"]
+    assert entry["models"] == []       # legal: the list can be filled later
+    assert ac.load().public()["ready"] is False   # but it is not ready yet
+
+
+def test_describe_says_the_model_is_missing_rather_than_showing_a_slash():
+    from mi import agentconfig as ac
+
+    assert ac.AgentConfig(kind="cloud", provider="openai").describe() == "openai（モデル未選択）"
+    assert ac.AgentConfig(kind="local", base_url="http://x/v1").describe() == "http://x/v1（モデル未選択）"
+
+
+def test_apply_does_not_claim_a_default_model_it_does_not_have():
+    """Writing defaultModel "" would make Pi start on nothing and look broken."""
+    from mi import agentconfig as ac
+
+    ac.save(ac.AgentConfig(kind="local", base_url="http://x/v1", model=""))
+    ac.apply_to_pi()
+    settings = json.loads((Path(os.environ["PI_CODING_AGENT_DIR"]) / "settings.json").read_text())
+    assert settings.get("defaultProvider") == "raraiya-local"
+    assert "defaultModel" not in settings
+
+
+def test_probe_models_returns_what_the_endpoint_serves(monkeypatch):
+    from mi import agentconfig as ac
+
+    ac.save(ac.AgentConfig(kind="local", base_url="http://127.0.0.1:9/v1", model=""))
+    seen = {}
+
+    class _P:
+        returncode = 0
+        stdout = '{"data":[{"id":"a"},{"id":"b"}]}\n200'
+        stderr = ""
+
+    def fake(args, **kw):
+        seen["args"] = args
+        return _P()
+
+    monkeypatch.setattr(ac.subprocess, "run", fake)
+    got = ac.probe(models=True)
+    assert got["ok"] is True
+    assert got["models"] == ["a", "b"]
+    assert any("127.0.0.1:9/v1/models" in a for a in seen["args"])
+
+
+def test_probe_models_reports_a_401_as_a_result(monkeypatch):
+    from mi import agentconfig as ac
+
+    ac.save(ac.AgentConfig(kind="local", base_url="http://127.0.0.1:9/v1", model=""))
+
+    class _P:
+        returncode = 22
+        stdout = "401"
+        stderr = "curl: (22) The requested URL returned error: 401"
+
+    monkeypatch.setattr(ac.subprocess, "run", lambda *a, **k: _P())
+    got = ac.probe(models=True)
+    assert got["ok"] is False
+    assert got["http"] == "401"
