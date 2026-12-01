@@ -409,3 +409,38 @@ def test_ready_and_applied_disagree_only_when_pi_cannot_see_it():
     public = ac.load().public()
     assert public["ready"] is True      # our config is complete
     assert public["applied"]["ok"] is False   # but Pi will not load it
+
+
+# ------------------------------------------------- custom (arbitrary URL) endpoint
+
+def test_custom_provider_needs_a_url():
+    """An unknown provider id without baseUrl would be ignored by Pi.
+
+    Pi only adds a provider it does not ship when the entry carries baseUrl and
+    api; writing it anyway produces a models.json that looks configured and does
+    nothing. The CLI refuses instead.
+    """
+    from mi import cli
+
+    rc = cli.main(["agent", "cloud", "--provider", "my-gateway", "--model", "m"])
+    assert rc == 2
+    assert not ac.load().model or ac.load().provider != "my-gateway"
+
+
+def test_custom_provider_with_url_is_written_like_any_other():
+    from mi import cli
+
+    rc = cli.main(["agent", "cloud", "--provider", "my-gateway",
+                   "--base-url", "https://gw.example.com/v1",
+                   "--api", "anthropic-messages", "--model", "claude-x"])
+    assert rc == 0
+    cfg = ac.load()
+    assert (cfg.kind, cfg.provider, cfg.base_url, cfg.api) == (
+        "cloud", "my-gateway", "https://gw.example.com/v1", "anthropic-messages")
+
+    data = json.loads(ac.models_json_path().read_text())
+    entry = data["providers"]["my-gateway"]
+    assert entry["baseUrl"] == "https://gw.example.com/v1"
+    assert entry["api"] == "anthropic-messages"
+    assert entry["apiKey"] == "$RARAIYA_AGENT_KEY"
+    assert [m["id"] for m in entry["models"]] == ["claude-x"]

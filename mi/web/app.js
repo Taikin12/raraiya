@@ -1067,11 +1067,21 @@ async function loadAgentConfig() {
   }
 }
 
+// A "custom" kind is a cloud entry with a URL we did not know about: Pi needs
+// baseUrl + api for any provider id it does not ship, so the form asks for both
+// and the server stores it as kind="cloud" with an unknown provider id.
+const AGENT_KIND_LABEL = { none: "未設定", cloud: "クラウド", local: "ローカル", custom: "その他" };
+
 function renderAgentForm() {
   if (!agent.data) return;
   const { config, probe, cloud, local, agent: agentStatus } = agent.data;
   const statusEl = $("#agent-status");
-  const kindLabel = config.kind === "none" ? "未設定" : config.kind === "cloud" ? "クラウド" : "ローカル";
+  // A cloud config whose provider is not one we ship was entered by URL, so
+  // the radio should show その他 rather than an empty cloud provider.
+  const isCustom = config.kind === "cloud" && config.base_url
+    && !cloud.some((p) => p.id === config.provider);
+  const shownKind = isCustom ? "custom" : config.kind;
+  const kindLabel = AGENT_KIND_LABEL[shownKind] || "未設定";
   const connected = agentStatus.connected ? "接続中" : "未接続";
   const connectedClass = agentStatus.connected ? "agent-connected" : "agent-disconnected";
   statusEl.innerHTML = `
@@ -1109,13 +1119,18 @@ function renderAgentForm() {
   $("#agent-local-url").value = config.kind === "local" ? config.base_url : "";
   $("#agent-local-model").value = config.kind === "local" ? config.model : "";
   $("#agent-local-key").value = "";
+  $("#agent-custom-provider").value = isCustom ? config.provider : "";
+  $("#agent-custom-url").value = isCustom ? config.base_url : "";
+  $("#agent-custom-api").value = isCustom ? (config.api || "openai-completions") : "openai-completions";
+  $("#agent-custom-model").value = isCustom ? config.model : "";
+  $("#agent-custom-key").value = "";
 
   // Set radio buttons.
   const radios = document.querySelectorAll('input[name="agent-kind"]');
   radios.forEach((r) => {
-    r.checked = r.value === config.kind;
+    r.checked = r.value === shownKind;
   });
-  toggleAgentKind(config.kind);
+  toggleAgentKind(shownKind);
 
   // Show/hide readonly hint.
   const form = $("#agent-form");
@@ -1135,6 +1150,7 @@ function toggleAgentKind(kind) {
   $("#agent-cloud").hidden = kind !== "cloud";
   $("#agent-local").hidden = kind !== "local";
   $("#agent-local-hint").hidden = kind !== "local";
+  $("#agent-custom").hidden = kind !== "custom";
 }
 
 async function saveAgentConfig(action, extra = {}) {
@@ -1150,6 +1166,14 @@ async function saveAgentConfig(action, extra = {}) {
       body.provider = $("#agent-cloud-provider").value;
       body.model = $("#agent-cloud-model").value.trim();
       const key = $("#agent-cloud-key").value.trim();
+      if (key) body.key = key;
+    } else if (action === "custom") {
+      body.action = "cloud";
+      body.provider = $("#agent-custom-provider").value.trim();
+      body.base_url = $("#agent-custom-url").value.trim();
+      body.api = $("#agent-custom-api").value;
+      body.model = $("#agent-custom-model").value.trim();
+      const key = $("#agent-custom-key").value.trim();
       if (key) body.key = key;
     } else if (action === "local") {
       body.base_url = $("#agent-local-url").value.trim();

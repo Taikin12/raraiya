@@ -489,7 +489,8 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   display: inline-flex; align-items: center; gap: 6px; margin-right: 16px;
   font-size: 13px; cursor: pointer;
 }
-.agent-cloud, .agent-local { margin-bottom: 12px; }
+.agent-cloud, .agent-custom,
+.agent-local { margin-bottom: 12px; }
 .agent-key-status { margin-left: 8px; font-size: 11px; }
 .agent-hint { margin-top: 8px; font-size: 11px; line-height: 1.5; }
 .agent-probe { margin-top: 8px; font-size: 12px; }

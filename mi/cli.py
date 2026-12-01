@@ -453,6 +453,15 @@ def cmd_agent(args) -> int:
         current.kind = "cloud"
         current.provider = args.provider
         meta = ac.CLOUD_PROVIDERS.get(args.provider, {})
+        # An unknown provider id with a URL is a deliberate "other endpoint"
+        # (a gateway, a proxy, a rented GPU): Pi requires baseUrl + api for any
+        # provider it does not ship, so refuse early rather than write a
+        # models.json entry that Pi silently ignores.
+        if not meta and not args.base_url:
+            print(f"unknown provider {args.provider!r}. "
+                  "For a custom endpoint pass --base-url (and --api if it is not "
+                  "OpenAI-compatible).", file=sys.stderr)
+            return 2
         current.api = args.api if args.api != "openai-completions" else meta.get("api", args.api)
         current.base_url = args.base_url
         if args.model:

@@ -176,7 +176,41 @@
                 <input type="radio" name="agent-kind" value="local" />
                 <span>ローカル（OpenAI 互換）</span>
               </label>
+              <label class="agent-kind-opt">
+                <input type="radio" name="agent-kind" value="custom" />
+                <span>その他（URL を直接指定）</span>
+              </label>
             </fieldset>
+
+            <!-- Any OpenAI/Anthropic/Google-compatible endpoint that is not a
+                 cloud provider we already know and not one of the local
+                 presets: a gateway, a proxy, a rented GPU with vLLM, a
+                 company-internal endpoint. -->
+            <div class="agent-custom" id="agent-custom" hidden>
+              <label class="cfg-field"><span>プロバイダ名</span>
+                <input id="agent-custom-provider" type="text" placeholder="my-gateway" />
+              </label>
+              <label class="cfg-field"><span>URL</span>
+                <input id="agent-custom-url" type="text" placeholder="https://api.example.com/v1" />
+              </label>
+              <label class="cfg-field"><span>API の種類</span>
+                <select id="agent-custom-api">
+                  <option value="openai-completions">openai-completions</option>
+                  <option value="openai-responses">openai-responses</option>
+                  <option value="anthropic-messages">anthropic-messages</option>
+                  <option value="google-generative-ai">google-generative-ai</option>
+                </select>
+              </label>
+              <label class="cfg-field"><span>モデル</span>
+                <input id="agent-custom-model" type="text" placeholder="model-id-as-the-server-knows-it" />
+              </label>
+              <label class="cfg-field"><span>API キー（省略可）</span>
+                <input id="agent-custom-key" type="password" placeholder="不要なサーバもあります" autocomplete="off" />
+              </label>
+              <p class="dim small agent-hint">
+                プロバイダ名は models.json のキーになります。同じ名前を使い回せば設定が上書きされます。
+              </p>
+            </div>
             <div class="agent-cloud" id="agent-cloud" hidden>
               <label class="cfg-field"><span>プロバイダ</span>
                 <select id="agent-cloud-provider"></select>
