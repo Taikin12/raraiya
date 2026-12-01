@@ -651,12 +651,13 @@ def cmd_curate(args) -> int:
         return 1
 
     plugin = load_plugin(project.plugin)
-    bounds = None
-    if plugin.name == "her":
-        from .plugins.her import BOUNDS
-        bounds = dict(BOUNDS)
-    elif args.bounds:
-        bounds = {}
+    bounds: dict | None = None
+    plugin_bounds = getattr(plugin, "bounds", None)
+    if plugin_bounds:
+        bounds = dict(plugin_bounds)
+    if args.bounds:
+        if bounds is None:
+            bounds = {}
         for pair in args.bounds:
             if "=" not in pair:
                 print(f"--bounds expects metric=lo,hi, got {pair!r}", file=sys.stderr)
@@ -1036,10 +1037,94 @@ def cmd_approve(args) -> int:
     return 0
 
 
+def _propose_multi(args, project, plugin, db) -> int:
+    """Pareto proposals: several objectives at once, no single winner picked."""
+    metrics = [m.strip() for m in args.objectives.split(",") if m.strip()]
+    if len(metrics) < 2:
+        print("--objectives needs at least two metrics", file=sys.stderr)
+        return 2
+
+    # Join one series per objective on the record id: a row only counts when it
+    # measured every objective, since a Pareto point needs all of them.
+    merged: dict[str, dict] = {}
+    for m in metrics:
+        for row in registry.series(db, m, project.name, args.method):
+            if row.get("value") is None:
+                continue
+            entry = merged.setdefault(row["record"], {
+                "params": row["params"], "values": {}, "sd": None,
+                "record": row["record"],
+            })
+            entry["values"][m] = row["value"]
+    rows = [r for r in merged.values() if len(r["values"]) == len(metrics)]
+    try:
+        found = optimize.propose_multi(plugin, rows, metrics, n=args.n, seed=args.seed,
+                                       samples=args.samples)
+    except ValueError as exc:
+        print(f"cannot propose: {exc}", file=sys.stderr)
+        return 1
+
+    out = []
+    for cand in found:
+        params = {k: v for k, v in cand.params.items() if not k.startswith("_")}
+        description = plugin.describe(params) if hasattr(plugin, "describe") else str(params)
+        predicted = {m: round(v, 4) for m, v in cand.predicted.items()}
+        prop = proposal_mod.Proposal(
+            project=project.name,
+            id=proposal_mod.make_id(params, "+".join(metrics)),
+            title=f"{' + '.join(metrics)}: {description}",
+            rationale=(
+                f"観測 {len(rows)} 点で目的ごとに GP を学習し、予測点のパレート寄与で順位付け。"
+                f"予測: {', '.join(f'{m}={v:.3f}' for m, v in predicted.items())}。"
+                "η10 のような見かけの指標ではなく、分離した目的を同時に見る。"
+                "探索は測定済みの範囲内に限定（外挿しない）。"
+            ),
+            params=params,
+            predicted={**predicted, "pareto": cand.pareto},
+            metric="+".join(metrics),
+            kind="bo-pareto",
+            proposed_by="mi propose --objectives",
+            model="GP-RBF (stdlib), Pareto",
+        )
+        if not args.dry_run:
+            out.append(str(proposal_mod.write(project.root, prop)))
+        else:
+            out.append(None)
+
+    payload = {
+        "project": project.name,
+        "metrics": metrics,
+        "observations": len(rows),
+        "proposals": [
+            {"title": f"{' + '.join(metrics)}: " + (
+                plugin.describe({k: v for k, v in c.params.items() if not k.startswith("_")})
+                if hasattr(plugin, "describe") else str(c.params)),
+             "predicted": {**{m: round(v, 4) for m, v in c.predicted.items()},
+                           "pareto": c.pareto}}
+            for c in found
+        ],
+        "written": [p for p in out if p],
+    }
+
+    def pretty(d):
+        print(f"{' + '.join(d['metrics'])}, {d['observations']} observations (パレート)")
+        for prop in d["proposals"]:
+            flag = "★" if prop["predicted"].get("pareto") else " "
+            preds = ", ".join(f"{k}={v:.3f}" for k, v in prop["predicted"].items()
+                              if k != "pareto")
+            print(f" {flag} {preds}  {prop['title']}")
+        if d["written"]:
+            print(f"wrote {len(d['written'])} proposals")
+    emit(payload, args.json, pretty)
+    return 0
+
+
 def cmd_propose(args) -> int:
     project = _project(args)
     plugin = load_plugin(project.plugin)
     db = _db(project)
+    if getattr(args, "objectives", ""):
+        return _propose_multi(args, project, plugin, db)
     available = [
         r["name"] for r in db.execute(
             "SELECT DISTINCT name FROM metrics m JOIN records r ON r.id=m.record_id WHERE r.project=?",
@@ -1322,6 +1407,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("propose", help="propose the next experiments (Bayesian optimisation)")
     s.add_argument("--metric")
+    s.add_argument("--objectives", default="",
+                   help="comma-separated metrics to optimise together (Pareto)")
     s.add_argument("--method", help="restrict the training data to one model, e.g. uma")
     s.add_argument("--n", type=int, default=5)
     s.add_argument("--seed", type=int, default=0)

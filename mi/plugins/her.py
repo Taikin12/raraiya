@@ -67,6 +67,7 @@ def _pct(values: list[float], q: float) -> float:
 class HERPlugin(Plugin):
     name = "her"
     better = {"dG_H": "abs", "dG_OH": "abs", "dG_H2O": "abs", "Ea": "min", "D": "max"}
+    bounds = BOUNDS
 
     #: Pt/Au are the textbook near-zero dG_H* references used to sanity-check
     #: the model. Reporting them as "best" would drown out the real question

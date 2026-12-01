@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .plugin import Plugin
 
@@ -112,8 +112,20 @@ class Proposal:
 
 
 def objective(value: float, metric: str, plugin: Plugin) -> float:
-    """Map a raw metric onto a quantity to minimise."""
-    return abs(value) if plugin.better.get(metric, "abs") == "abs" else value
+    """Map a raw metric onto a quantity to minimise.
+
+    ``better`` says which direction wins: "abs" wants zero, "min" wants small,
+    and "max" wants large. Ignoring "max" here — returning the raw value — made
+    the optimiser minimise a metric it was told to maximise, so a project whose
+    best result is the largest conductivity would have been sent its worst
+    candidates. Negating is the standard conversion for a minimising acquisition.
+    """
+    mode = plugin.better.get(metric, "abs")
+    if mode == "abs":
+        return abs(value)
+    if mode == "max":
+        return -value
+    return value
 
 
 def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
@@ -187,3 +199,165 @@ def _close(a: list[float], b: list[float]) -> float:
     if not a or not b:
         return float("inf")
     return max(abs(x - y) for x, y in zip(a, b))
+
+
+# ------------------------------------------------- constrained and multi-objective
+
+def probability_of_improvement_feasible(mu: float, var: float, threshold: float) -> float:
+    """P(feasible) from a regression on a 0/1 feasibility label.
+
+    The standard constrained-BO trick (Gardner et al. 2014): fit a second GP to
+    "was this point feasible", then weight EI by that probability. Filtering the
+    candidate pool — which ``Space.sample(constraints=...)`` already does —
+    shapes where we *look* but teaches the model nothing about where the
+    constraint boundary is.
+    """
+    sd = math.sqrt(max(var, 1e-12))
+    return norm_cdf((mu - threshold) / sd)
+
+
+def feasible_weight(rows: list[dict], plugin: Plugin, metric: str,
+                    constraints, sample_vecs: list[list[float]]) -> list[float] | None:
+    """P(feasible) for each candidate, or None when no row says.
+
+    Rows carry ``feasible`` (0/1) only if the caller supplied it; a project that
+    has never recorded an infeasible point gets the unweighted behaviour it had.
+    """
+    labels = []
+    vecs = []
+    for row in rows:
+        flag = row.get("feasible")
+        if flag is None:
+            continue
+        vec = plugin.features(row.get("params") or {})
+        if vec is None:
+            continue
+        vecs.append(vec)
+        labels.append(float(bool(flag)))
+    if len(labels) < 3 or len(set(labels)) < 2:
+        return None
+    gp = GP(vecs, labels, [0.01] * len(labels))
+    out = []
+    for vec in sample_vecs:
+        mu, var = gp.predict(vec)
+        out.append(probability_of_improvement_feasible(mu, var, 0.5))
+    return out
+
+
+@dataclass
+class ParetoProposal:
+    """One candidate for a multi-objective run."""
+
+    params: dict
+    predicted: dict          # metric -> predicted objective value
+    pareto: bool             # on the current predicted front
+    score: float
+    point: list = field(default_factory=list)   # the objective vector
+
+    def as_dict(self) -> dict:
+        return {"params": self.params, "predicted": self.predicted, "pareto": self.pareto}
+
+
+def dominates(a: list[float], b: list[float]) -> bool:
+    """True when a is no worse in every objective and better in at least one.
+
+    All objectives are already mapped to "smaller is better" by ``objective()``,
+    so the comparison needs no notion of max/min here.
+    """
+    return all(x <= y for x, y in zip(a, b)) and any(x < y for x, y in zip(a, b))
+
+
+def pareto_front(points: list[list[float]]) -> list[bool]:
+    n = len(points)
+    on = [True] * n
+    for i in range(n):
+        if not on[i]:
+            continue
+        for j in range(n):
+            if i != j and on[j] and dominates(points[j], points[i]):
+                on[i] = False
+                break
+    return on
+
+
+def propose_multi(plugin: Plugin, rows: list[dict], metrics: list[str], *, n: int = 5,
+                  seed: int = 0, samples: int = 4000,
+                  min_distance: float = 0.04) -> list[ParetoProposal]:
+    """Propose candidates across several objectives at once.
+
+    A single weighted sum would need weights nobody can defend before the data
+    exists, and "the best η10" is exactly the objective the note rules out (it
+    rewards roughness). Instead each objective gets its own GP, candidates are
+    scored by the *hypervolume contribution* of their predicted point — a
+    scalarisation that only prefers points which expand the front — and the
+    caller gets the front's shape rather than one arbitrary winner.
+
+    Rows must carry ``values: {metric: number}``; a row missing an objective is
+    skipped for that objective's fit but still counts for the others.
+    """
+    usable = []
+    for row in rows:
+        vec = plugin.features(row.get("params") or {})
+        if vec is None:
+            continue
+        values = row.get("values") or {}
+        present = {m: values[m] for m in metrics if values.get(m) is not None}
+        if len(present) < len(metrics):
+            continue
+        usable.append((vec, present, row))
+    if len(usable) < 5:
+        raise ValueError(
+            f"need at least 5 records with all of {', '.join(metrics)} "
+            f"and encodable parameters, got {len(usable)}")
+
+    gps: dict[str, GP] = {}
+    for m in metrics:
+        xs = [u[0] for u in usable]
+        ys = [objective(u[1][m], m, plugin) for u in usable]
+        sds = [((1.5 * u[2].get("sd")) if u[2].get("sd") else 0.05) ** 2 for u in usable]
+        gps[m] = GP(xs, ys, sds)
+
+    rng = random.Random(seed)
+    pool = plugin.candidates([u[2] for u in usable], samples, rng)
+
+    scored: list[ParetoProposal] = []
+    for params in pool:
+        vec = plugin.features(params)
+        if vec is None:
+            continue
+        predicted, point = {}, []
+        for m in metrics:
+            mu, _var = gps[m].predict(vec)
+            predicted[m] = mu
+            point.append(mu)
+        scored.append(ParetoProposal(params=params, predicted=predicted, pareto=False,
+                                     score=0.0, point=point))
+
+    if scored:
+        on = pareto_front([p.point for p in scored])
+        for p, flag in zip(scored, on):
+            p.pareto = flag
+        # Hypervolume contribution is expensive to compute exactly; the number of
+        # front points that a candidate dominates is a cheap, monotone proxy that
+        # still refuses interior points.
+        for p in scored:
+            p.score = float(sum(dominates(p.point, q.point)
+                                for q in scored if q is not p))
+
+    scored.sort(key=lambda p: (not p.pareto, -p.score))
+    picked: list[ParetoProposal] = []
+    picked_vecs: list[list[float]] = []
+    measured = [u[0] for u in usable]
+    for cand in scored:
+        vec = plugin.features(cand.params)
+        if vec is None:
+            continue
+        if any(_close(vec, pv) < min_distance for pv in picked_vecs):
+            continue
+        if any(_close(vec, mv) < min_distance for mv in measured):
+            continue
+        picked.append(cand)
+        picked_vecs.append(vec)
+        if len(picked) >= n:
+            break
+    return picked

@@ -63,6 +63,11 @@ class Plugin:
     #: materials that are literature benchmarks, not screening candidates
     references: set[str] = set()
 
+    #: physical bounds per metric, used by ``mi curate`` as defaults.
+    #: CLI ``--bounds`` overrides these.  A value outside the range is dropped
+    #: from the curated output but kept in the report — same rule as always.
+    bounds: dict[str, tuple[float, float]] = {}
+
     def split(self, ctx: ExecContext) -> list[Record]:
         return []
 
@@ -225,3 +230,31 @@ def _external_paths() -> list[Path]:
     if Path.cwd().is_dir():
         paths.append(Path.cwd() / "plugins")
     return paths
+
+
+# ---------------------------------------------------------------- mixed-space plugin
+
+class SpacePlugin(Plugin):
+    """A plugin whose search space is a ``mi.mixed.Space``.
+
+    Subclasses set ``space`` (and optionally ``constraints``) as class
+    attributes; ``features`` and ``candidates`` delegate to the space. The
+    import of ``mi.mixed`` is deferred to method bodies so this module stays
+    importable even if ``mixed`` is not yet on the path during early bootstrap.
+    """
+
+    space = None  # type: ignore[assignment]
+    constraints: list = []
+
+    def features(self, params: dict) -> list[float] | None:
+        if self.space is None:
+            return super().features(params)
+        return self.space.encode(params)
+
+    def candidates(self, rows: list[dict], samples: int, rng) -> list[dict]:
+        if self.space is None:
+            return super().candidates(rows, samples, rng)
+        observed = [r.get("params") or {} for r in rows]
+        return self.space.sample(
+            observed, samples, rng, constraints=list(self.constraints),
+        )

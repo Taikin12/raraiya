@@ -40,7 +40,30 @@ UNIT_FACTORS: dict[tuple[str, str], float] = {
     ("C", "K"): 1.0,        # offset handled separately
     ("nm", "nm"): 1.0,
     ("um", "um"): 1.0,
+    ("nm", "um"): 1e-3,
+    ("um", "nm"): 1e3,
     ("%", "%"): 1.0,
+    # -- plating / electrochemistry (Ni-alloy HER, Devanathan-Stachurski, ...) --
+    ("mV", "mV"): 1.0,
+    ("V", "V"): 1.0,
+    ("mV", "V"): 1e-3,
+    ("V", "mV"): 1e3,
+    ("mA/cm^2", "mA/cm^2"): 1.0,
+    ("A/cm^2", "A/cm^2"): 1.0,
+    ("mA/cm^2", "A/cm^2"): 1e-3,
+    ("A/cm^2", "mA/cm^2"): 1e3,
+    ("mV/dec", "mV/dec"): 1.0,
+    ("V/dec", "V/dec"): 1.0,
+    ("mV/dec", "V/dec"): 1e-3,
+    ("V/dec", "mV/dec"): 1e3,
+    ("ppb", "ppb"): 1.0,
+    ("ppm", "ppm"): 1.0,
+    ("ppb", "ppm"): 1e-3,
+    ("ppm", "ppb"): 1e3,
+    ("h", "h"): 1.0,
+    ("s", "s"): 1.0,
+    ("h", "s"): 3600.0,
+    ("s", "h"): 1 / 3600.0,
 }
 
 #: Column-name aliasing. The first name is canonical.
@@ -52,6 +75,32 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "Ea": ("Ea", "E_a", "activation_energy", "Ea_eV"),
     "D": ("D", "D_m2_per_s", "diffusivity", "diffusion_coefficient"),
     "sample": ("sample", "name", "id", "label", "system", "material"),
+    # -- plating HER (Ni-alloy electrodes, NiCo/NiMo, Devanathan-Stachurski) --
+    "eta10_mV": ("eta10_mV", "eta10", "η10", "eta_10", "overpotential_10",
+                 "eta10mv", "eta_at_10", "overpotential_at_10"),
+    "eta100_mV": ("eta100_mV", "eta100", "η100", "eta_100", "overpotential_100",
+                  "eta100mv", "eta_at_100", "overpotential_at_100"),
+    "tafel_mV_dec": ("tafel_mV_dec", "tafel", "tafel_slope", "b_mV_dec",
+                     "tafelmvdec", "tafel_slope_mV_dec", "b"),
+    "ecsa_cm2": ("ecsa_cm2", "ecsa", "ECSA", "ecsa_cm_2",
+                 "electrochemically_active_surface_area"),
+    "r_factor": ("r_factor", "roughness", "roughness_factor", "rf",
+                 "roughnessfactor"),
+    "delta_eta_mV": ("delta_eta_mV", "d_eta", "delta_eta", "Δη",
+                     "deltaetamv", "eta_shift", "delta_overpotential"),
+    "retention": ("retention", "retention_pct", "耐久保持率", "retention_fraction",
+                  "stability_retention"),
+    "leach_Mo_ppb": ("leach_Mo_ppb", "leach", "mo_leach", "leach_mo",
+                     "leachmo", "mo_leach_ppb", "leach_ppb"),
+    "thickness_um": ("thickness_um", "thickness", "thickness_µm", "膜厚",
+                     "thicknessum", "film_thickness", "d_um"),
+    "phase": ("phase", "crystal_phase", "struct_phase"),
+    "film_comp": ("film_comp", "composition", "at_pct", "film_composition",
+                  "filmcomp", "atomic_pct"),
+    "j_intr": ("j_intr", "j_intrinsic", "j@eta100", "j_eta100",
+               "intrinsic_current_density", "jintr"),
+    "i0": ("i0", "i_0", "exchange_current", "exchange_current_density",
+           "j0", "i0_mA_cm2"),
 }
 
 #: Matching is case-insensitive and ignores surrounding whitespace, because a CSV
@@ -62,6 +111,13 @@ CANONICAL = {
     for name, aliases in ALIASES.items()
     for alias in aliases
 }
+
+#: Columns that describe a sample rather than measure it. A coating's phase
+#: ("fcc") and composition ("Ni80Mo20") are diagnostics: they belong in the
+#: record's params, and deliberately not in metrics, because the optimiser reads
+#: metrics and would otherwise try to regress on a string. Treating them as
+#: numbers made every real plating row produce two "数値として読めない" issues.
+DESCRIPTIVE: frozenset[str] = frozenset({"phase", "film_comp"})
 
 
 class CurateError(RuntimeError):
@@ -85,6 +141,7 @@ class CuratedRow:
     label: str
     metrics: list[dict] = field(default_factory=list)
     raw: dict = field(default_factory=dict)
+    params: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -169,10 +226,11 @@ def canonical_columns(header: list[str]) -> dict[str, str]:
         if key in CANONICAL:
             out[column] = CANONICAL[key]
             continue
-        # "dG_H *" and "d G_H" both mean the same column; try without separators.
-        squashed = key.replace("_", "").replace("-", "")
+        # "dG_H *" and "dG_H" both mean the same column; try without separators.
+        # Parentheses are also stripped so "Eta10 (mV)" matches "eta10mV".
+        squashed = key.replace("_", "").replace("-", "").replace("(", "").replace(")", "")
         for alias, name in CANONICAL.items():
-            if alias.replace("_", "").replace("-", "") == squashed:
+            if alias.replace("_", "").replace("-", "").replace("(", "").replace(")", "") == squashed:
                 out[column] = name
                 break
     return out
@@ -190,6 +248,15 @@ def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = Non
             + ", ".join(sorted(ALIASES))
         )
 
+    # Plugin-supplied bounds are the defaults; CLI --bounds overrides per metric.
+    effective_bounds: dict[str, tuple[float, float]] = {}
+    if plugin is not None:
+        plugin_bounds = getattr(plugin, "bounds", None)
+        if plugin_bounds:
+            effective_bounds.update(plugin_bounds)
+    if bounds:
+        effective_bounds.update(bounds)
+
     targets = dict(unit_targets or {})
     report = Report(source=str(path), rows_in=len(body), columns=mapping)
     rows: list[CuratedRow] = []
@@ -198,12 +265,19 @@ def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = Non
         raw = dict(zip(header, cells))
         label = ""
         metrics: list[dict] = []
+        params: dict = {}
         bad = False
 
         for column, canonical in mapping.items():
             cell = raw.get(column, "")
             if canonical == "sample":
                 label = cell.strip()
+                continue
+
+            if canonical in DESCRIPTIVE:
+                text = cell.strip()
+                if text:
+                    params[canonical] = text
                 continue
 
             number, unit = split_unit(cell)
@@ -225,8 +299,8 @@ def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = Non
                 value = converted
             report.units[canonical] = target_unit or unit
 
-            if bounds and canonical in bounds:
-                lo, hi = bounds[canonical]
+            if effective_bounds and canonical in effective_bounds:
+                lo, hi = effective_bounds[canonical]
                 if not (lo <= value <= hi):
                     reason = f"物理範囲 [{lo}, {hi}] の外"
                     report.dropped.append(Issue(index, column, cell, reason))
@@ -240,7 +314,7 @@ def curate(path: Path, *, plugin=None, unit_targets: dict[str, str] | None = Non
             continue      # nothing usable on this row
         if not label:
             label = f"row{index}"
-        rows.append(CuratedRow(label=label, metrics=metrics, raw=raw))
+        rows.append(CuratedRow(label=label, metrics=metrics, raw=raw, params=params))
 
     report.rows_out = len(rows)
     report.generated = _now()
@@ -261,7 +335,7 @@ def to_records(project: str, stage: str, rows: list[CuratedRow], *,
             project=project,
             record=f"{stage}/{row.label}",
             stage=stage,
-            params={"label": row.label},
+            params={"label": row.label, **row.params},
             metrics=metrics,
             exec_id=exec_id,
             env={"host": "curate"},
@@ -284,7 +358,7 @@ def write_curated(project_root: Path, rows: list[CuratedRow], report: Report,
             project=project or project_root.name,
             record=f"{stage}/{row.label}",
             stage=stage,
-            params={"label": row.label},
+            params={"label": row.label, **row.params},
             metrics=[Metric(m["name"], m["value"], m.get("unit", "")) for m in row.metrics],
             exec_id="curate",
             env={"host": "curate"},
