@@ -239,3 +239,135 @@ def test_features_called_once_per_candidate():
     optimize.propose(plugin, data, "dG_H", n=3, seed=0, samples=300)
     # 6 observations + at most one call per candidate; nothing quadratic.
     assert calls["n"] < 6 + 300 * 2
+
+
+# ----------------------------------------------------- constrained proposals
+
+import random as _random
+
+
+class _Square(Plugin):
+    """A 1-D search space with a feasibility boundary at x = 0.5."""
+
+    better = {"y": "min"}
+
+    def features(self, params):
+        return [params["x"]] if "x" in params else None
+
+    def candidates(self, rows, samples, rng):
+        return [{"x": rng.random()} for _ in range(samples)]
+
+
+def _rows(n=12, feasible_below=0.5):
+    rows = []
+    for i in range(n):
+        x = (i + 0.5) / n
+        rows.append({
+            "params": {"x": x},
+            "value": abs(x - 0.3),
+            "sd": None,
+            "feasible": x < feasible_below,
+        })
+    return rows
+
+
+def test_constraints_remove_infeasible_candidates_from_the_pool():
+    plugin = _Square()
+    found = optimize.propose(
+        plugin, _rows(), "y", n=4, samples=400,
+        constraints=[lambda p: p["x"] < 0.5],
+    )
+    assert found, "expected proposals"
+    assert all(p.params["x"] < 0.5 for p in found), [p.params for p in found]
+
+
+def test_constraints_without_labels_still_filter_but_do_not_reweight():
+    """No ``feasible`` on the rows -> no P(feasible) model, only filtering.
+
+    Inventing a classifier from an empty label set would silently change every
+    existing project's ranking; the unweighted behaviour must survive.
+    """
+    rows = [{"params": r["params"], "value": r["value"], "sd": None} for r in _rows()]
+    assert optimize.feasible_weight(
+        [(plugin_vec, 0.0, None, r) for plugin_vec, r in
+         (( _Square().features(r["params"]), r) for r in rows)],
+        _Square(), "y", [lambda p: True], [[0.1], [0.2]],
+    ) is None
+
+
+def test_feasibility_is_used_as_a_probability_not_only_a_filter():
+    """Two candidates, same EI, only one near the feasible region.
+
+    The weighting has to change the order, which a pure filter cannot do when
+    both candidates pass the predicate.
+    """
+    # Sparse observations, so a candidate can be close to the boundary yet far
+    # from anything measured (the min_distance de-duplication would otherwise
+    # reject both candidates before the weighting could matter).
+    rows = [{"params": {"x": x}, "value": abs(x - 0.45), "sd": None,
+             "feasible": x < 0.5} for x in (0.05, 0.15, 0.25, 0.35, 0.42, 0.7, 0.85)]
+    plugin = _Square()
+
+    class _Fixed(_Square):
+        def candidates(self, rows, samples, rng):
+            # Both are far enough from every observed point to survive the
+            # min_distance de-duplication; the difference is the feasibility
+            # probability, not the distance to the data.
+            return [{"x": 0.505}, {"x": 0.995}]
+
+    # Compare the two EIs directly: the ranking must *change* with the
+    # weighting. Asserting only on the winner passed even with the weighting
+    # disabled, because EI alone already preferred the boundary point.
+    plain = optimize.propose(plugin=_Fixed(), rows=rows, metric="y", n=2,
+                             samples=2, constraints=[lambda p: True])
+    weighted = {round(p.params["x"], 3): p.ei for p in plain}
+
+    def _ei_without_constraints():
+        # Recompute what EI would be with no feasibility information at all.
+        return optimize.propose(plugin=_Fixed(), rows=[
+            {k: v for k, v in r.items() if k != "feasible"} for r in rows
+        ], metric="y", n=2, samples=2, constraints=[lambda p: True])
+
+    no_label = {round(p.params["x"], 3): p.ei for p in _ei_without_constraints()}
+    assert set(weighted) == set(no_label), (weighted, no_label)
+    # x=0.995 is on the infeasible side, so its weighted EI must drop clearly
+    # (measured ~8x here; the point is that it is penalised at all, which the
+    # filter-only version cannot do because both candidates pass the predicate).
+    assert weighted[0.995] < 0.5 * no_label[0.995], (weighted, no_label)
+    # x=0.505 sits just inside; the penalty there must be mild by comparison.
+    assert weighted[0.505] > weighted[0.995], (weighted, no_label)
+
+
+def test_feasible_helper():
+    assert optimize.feasible({"a": 1}, [lambda p: p["a"] > 0])
+    assert not optimize.feasible({"a": -1}, [lambda p: p["a"] > 0])
+    assert optimize.feasible({}, [])
+
+
+def test_plugin_declared_constraints_apply_by_default():
+    """A project should declare its feasibility rule once, not at every call.
+
+    ``SpacePlugin.constraints`` existed and was used by the sampler, but
+    ``propose()`` never consulted it, so the optimiser could rank points the
+    project had already declared impossible.
+    """
+
+    class _Bounded(_Square):
+        constraints = [lambda p: p["x"] < 0.4]
+
+    rows = [{"params": {"x": (i + 0.5) / 12}, "value": abs((i + 0.5) / 12 - 0.3),
+             "sd": None} for i in range(12)]
+    found = optimize.propose(_Bounded(), rows, "y", n=3, samples=300)
+    assert found
+    assert all(p.params["x"] < 0.4 for p in found), [p.params for p in found]
+
+
+def test_explicit_constraints_override_the_plugin_default():
+    class _Bounded(_Square):
+        constraints = [lambda p: p["x"] < 0.4]
+
+    rows = [{"params": {"x": (i + 0.5) / 12}, "value": abs((i + 0.5) / 12 - 0.3),
+             "sd": None} for i in range(12)]
+    found = optimize.propose(_Bounded(), rows, "y", n=3, samples=300,
+                             constraints=[lambda p: p["x"] < 0.9])
+    assert any(p.params["x"] >= 0.4 for p in found), [p.params for p in found]

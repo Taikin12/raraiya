@@ -130,13 +130,20 @@ def objective(value: float, metric: str, plugin: Plugin) -> float:
 
 def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
             seed: int = 0, samples: int = 4000,
-            min_distance: float = 0.04) -> list[Proposal]:
+            min_distance: float = 0.04, constraints=None) -> list[Proposal]:
     """Fit a GP to the recorded values and return the n most promising params.
 
     ``n`` is how many proposals to return; ``samples`` is how many candidates to
     score. They are different numbers, and conflating them (passing the proposal
     count as the plugin's sample budget) silently inflated the workload by two
     orders of magnitude on real data.
+
+    ``constraints`` are feasibility predicates. They do two different jobs, and
+    both are wanted: candidates that fail are dropped from the pool (so we do not
+    look somewhere impossible), and — when the records carry a ``feasible``
+    flag — a second GP learns where the boundary is and EI is multiplied by
+    P(feasible). Filtering alone cannot tell a region that is *probably* fine
+    from one that is *certainly* fine.
     """
     usable = []
     for row in rows:
@@ -157,8 +164,24 @@ def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
     )
     best = min(u[1] for u in usable)
 
+    # A plugin may declare its own feasibility predicates (a solubility limit,
+    # a coating that must stay Ni-based). They apply unless the caller passed
+    # an explicit set, so a project does not have to repeat itself at every
+    # call site.
+    if constraints is None:
+        constraints = list(getattr(plugin, "constraints", []) or [])
     rng = random.Random(seed)
     pool = plugin.candidates([u[3] for u in usable], samples, rng)
+    if constraints:
+        pool = [p for p in pool if feasible(p, constraints)]
+
+    # P(feasible) per candidate, when the data can support it (a 0/1 label on
+    # the rows). None means "no constraint information" — the behaviour is then
+    # exactly what it was before this argument existed.
+    weights = None
+    if constraints:
+        pool_vecs = [v for v in (plugin.features(p) for p in pool) if v is not None]
+        weights = feasible_weight(usable, plugin, metric, constraints, pool_vecs)
 
     # Encode each candidate once. ``features`` may be more than a dict lookup
     # (the HER plugin parses a composition), so calling it again inside the
@@ -166,15 +189,23 @@ def propose(plugin: Plugin, rows: list[dict], metric: str, *, n: int = 5,
     # string parse on every inner step — fine for five fixtures, a hang on a
     # real project.
     scored: list[tuple[Proposal, list[float]]] = []
+    weight_index = 0
     for params in pool:
         vec = plugin.features(params)
         if vec is None:
             continue
         mu, var = gp.predict(vec)
+        ei = expected_improvement(mu, var, best)
+        if weights is not None:
+            # weights were computed over the same order as pool_vecs, which
+            # skipped the None features; advance only when there is a vector.
+            p_feas = weights[weight_index] if weight_index < len(weights) else 1.0
+            ei *= p_feas
+        weight_index += 1
         scored.append(
             (
                 Proposal(params=params, predicted=mu, sd=math.sqrt(var),
-                         ei=expected_improvement(mu, var, best), score=0.0),
+                         ei=ei, score=0.0),
                 vec,
             )
         )
@@ -216,23 +247,28 @@ def probability_of_improvement_feasible(mu: float, var: float, threshold: float)
     return norm_cdf((mu - threshold) / sd)
 
 
-def feasible_weight(rows: list[dict], plugin: Plugin, metric: str,
-                    constraints, sample_vecs: list[list[float]]) -> list[float] | None:
-    """P(feasible) for each candidate, or None when no row says.
+def feasible(params: dict, constraints) -> bool:
+    """True when every predicate accepts the point."""
+    return all(bool(c(params)) for c in constraints)
 
-    Rows carry ``feasible`` (0/1) only if the caller supplied it; a project that
-    has never recorded an infeasible point gets the unweighted behaviour it had.
+
+def feasible_weight(usable, plugin: Plugin, metric: str,
+                    constraints, sample_vecs: list[list[float]]) -> list[float] | None:
+    """P(feasible) for each candidate vector, or None when the data cannot say.
+
+    ``usable`` is the (vec, objective, sd, row) list ``propose`` already built.
+    A row contributes a label only if it carries ``feasible``; a project that has
+    never recorded an infeasible point keeps the unweighted behaviour it had,
+    rather than having a GP invented from three identical labels.
     """
     labels = []
     vecs = []
-    for row in rows:
+    for item in usable:
+        row = item[3]
         flag = row.get("feasible")
         if flag is None:
             continue
-        vec = plugin.features(row.get("params") or {})
-        if vec is None:
-            continue
-        vecs.append(vec)
+        vecs.append(item[0])
         labels.append(float(bool(flag)))
     if len(labels) < 3 or len(set(labels)) < 2:
         return None
