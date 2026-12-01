@@ -411,6 +411,40 @@ def cmd_agent(args) -> int:
         print(f"  models.json: {models} {'(あり)' if models.is_file() else '(なし)'}")
         return 0
 
+    if action == "keys":
+        rows = ac.list_keys()
+        if args.json:
+            emit({"keys": rows, "current": ac.load().key_id()}, True)
+            return 0
+        if not rows:
+            print("保存されたキーはありません")
+            return 0
+        print(f"現在のプロバイダ: {ac.load().key_id() or '(未設定)'}")
+        for row in rows:
+            mark = "*" if row.get("in_use") else " "
+            extra = " (旧形式)" if row.get("legacy") else ""
+            print(f" {mark} {row['id']:<28} {row['hint']}{extra}")
+        print("\n切り替え: mi agent use-key <id>   （保存済みのキーを今の設定に適用）")
+        return 0
+
+    if action == "use-key":
+        target = args.name or args.model
+        if not target:
+            print("usage: mi agent use-key <provider>", file=sys.stderr)
+            return 2
+        secret = ac.read_key(target)
+        if not secret:
+            print(f"{target} のキーは保存されていません。保存済み: "
+                  + ", ".join(r["id"] for r in ac.list_keys() if not r.get("legacy")),
+                  file=sys.stderr)
+            return 1
+        current = ac.load()
+        if current.kind == "cloud":
+            current.provider = target
+            ac.save(current)
+        print(f"{target} のキーを使います（{len(secret)} 文字）", file=sys.stderr)
+        return show()
+
     if action == "models":
         result = ac.probe(models=True)
         if args.json:
@@ -488,14 +522,17 @@ def cmd_agent(args) -> int:
         # with `mi agent models`, then pick. Forcing the id up front made the
         # first step impossible.
     elif action == "key":
+        # First positional (if any) names the provider this key belongs to.
+        provider_for_key = args.name or args.provider or ""
         secret = args.key
         if not secret and not sys.stdin.isatty():
             secret = sys.stdin.read().strip()
         if not secret:
             print("usage: mi agent key --key <KEY>   (or pipe it on stdin)", file=sys.stderr)
             return 2
-        path = ac.set_key(secret)
-        print(f"保存しました: {path} (0600)", file=sys.stderr)
+        path = ac.set_key(secret, provider_for_key)
+        stored_for = provider_for_key or ac.load().key_id()
+        print(f"保存しました: {path} (0600) — {stored_for}", file=sys.stderr)
     elif action == "apply":
         changed = ac.apply_to_pi()
         models = ac.write_models_json(current)
@@ -1498,11 +1535,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("agent", help="configure the model the embedded agent uses")
     s.add_argument("action", nargs="?", default="show",
                    choices=["show", "set", "cloud", "local", "key", "clear", "apply",
-                            "providers", "models"])
+                            "providers", "models", "keys", "use-key"])
     # The model is a flag, not a positional: argparse cannot mix an optional
     # positional (nargs="*") with options after it, and `mi agent cloud
     # --provider openai <model>` is the natural order to type.
     s.add_argument("--model", default="", metavar="ID", help="model id")
+    s.add_argument("--name", default="", metavar="ID",
+                   help="provider name for `key` / `use-key`")
     s.add_argument("--provider", default="", help="cloud provider, e.g. openai (cloud)")
     s.add_argument("--base-url", default="", help="OpenAI-compatible endpoint (local)")
     s.add_argument("--api", default="openai-completions",

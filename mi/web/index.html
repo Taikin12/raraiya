@@ -237,6 +237,10 @@
                 <input id="agent-local-key" type="password" placeholder="多くのローカルサーバでは不要" autocomplete="off" />
               </label>
             </div>
+            <div class="agent-keystore" id="agent-keystore" hidden>
+              <span class="dim small">保存済みのキー</span>
+              <ul class="agent-key-list" id="agent-key-list"></ul>
+            </div>
             <div class="cfg-actions">
               <button class="btn primary" type="button" id="agent-save">保存</button>
               <button class="btn" type="button" id="agent-probe">疎通確認</button>

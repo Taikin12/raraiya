@@ -41,7 +41,11 @@ from .nodes import CONFIG_DIR
 
 AGENT_FILE = "agent.json"
 KEY_ENV = "RARAIYA_AGENT_KEY"
-KEY_FILE = "agent.key"
+#: One file per provider: "<provider>.key". A single agent.key meant that trying
+#: a second provider silently destroyed the first key, so switching back and
+#: forth cost you the credential each time.
+KEY_DIR = "keys"
+LEGACY_KEY_FILE = "agent.key"
 
 #: Built-in Pi providers worth offering by name. Not exhaustive on purpose:
 #: ``provider`` accepts anything, these are the ones with a documented key var.
@@ -82,11 +86,14 @@ class AgentConfig:
     thinking: str = ""
     extra_models: list[str] = field(default_factory=list)
 
-    def key_file(self) -> Path:
-        return CONFIG_DIR / KEY_FILE
+    def key_id(self) -> str:
+        """Which stored credential this configuration uses."""
+        if self.kind == "local":
+            return self.base_url or "local"
+        return self.provider or ""
 
     def has_key(self) -> bool:
-        return self.key_file().is_file() and self.key_file().stat().st_size > 0
+        return bool(read_key(self.key_id()))
 
     def public(self) -> dict:
         """What the UI may see: never the key itself."""
@@ -135,6 +142,7 @@ def load() -> AgentConfig:
 def save(config: AgentConfig) -> AgentConfig:
     validate(config)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _adopt_pending(config)
     file = path()
     tmp = file.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\n")
@@ -165,30 +173,188 @@ def validate(config: AgentConfig) -> None:
         raise AgentConfigError("a cloud provider needs a provider name")
 
 
-def set_key(secret: str) -> Path:
-    """Store the key 0600 next to the config. Never inside models.json."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    target = CONFIG_DIR / KEY_FILE
+def _slug(key_id: str) -> str:
+    """A filename-safe form of a provider id or URL.
+
+    "openai" -> "openai"; "http://127.0.0.1:11434/v1" -> "http_127.0.0.1_11434_v1".
+    Collisions are possible in principle; the trailing hash keeps two different
+    ids from sharing a file.
+    """
+    import hashlib
+    import re
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", key_id).strip("_") or "key"
+    digest = hashlib.sha256(key_id.encode()).hexdigest()[:8]
+    return f"{safe[:48]}.{digest}"
+
+
+def key_path(key_id: str) -> Path:
+    return CONFIG_DIR / KEY_DIR / f"{_slug(key_id)}.key"
+
+
+def set_key(secret: str, key_id: str = "") -> Path:
+    """Store a key per provider, 0600. Never inside models.json.
+
+    ``key_id`` defaults to the provider (or URL) of the current configuration,
+    so keeping several providers configured no longer means losing the previous
+    credential when you try a new one.
+    """
+    secret = secret.strip()
+    if not key_id:
+        # Called before a provider is chosen (a fresh install, or `agent key`
+        # with nothing configured). Park it where read_key() will still find
+        # it, and adopt it into the provider's own file on the next save.
+        pending = CONFIG_DIR / KEY_DIR / "_pending.key"
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(pending.parent, stat.S_IRWXU)
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secret + "\n")
+        os.chmod(pending, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            key_id = load().key_id()
+        except AgentConfigError:
+            key_id = ""
+        if not key_id:
+            return pending
+    target = key_path(key_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(target.parent, stat.S_IRWXU)
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
-        fh.write(secret.strip() + "\n")
+        fh.write(secret + "\n")
     os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+    # Remember which provider this file belongs to: the filename is a slug, and
+    # reversing it would guess.
+    ident = key_id or load().key_id()
+    target.with_suffix(".id").write_text(ident + "\n")
     return target
 
 
-def clear_key() -> None:
-    target = CONFIG_DIR / KEY_FILE
+def clear_key(key_id: str = "") -> None:
+    target = key_path(key_id or load().key_id())
     try:
         target.unlink()
     except FileNotFoundError:
         pass
 
 
-def read_key() -> str:
+def read_key(key_id: str = "") -> str:
+    """The key for ``key_id`` (default: the current provider).
+
+    Falls back to the pre-multi-key file so an existing installation keeps
+    working without being asked to re-enter anything.
+    """
+    ident = key_id or load().key_id()
     try:
-        return (CONFIG_DIR / KEY_FILE).read_text().strip()
+        return key_path(ident).read_text().strip()
+    except OSError:
+        pass
+    legacy = CONFIG_DIR / LEGACY_KEY_FILE
+    if legacy.is_file() and (not key_id or ident == load().key_id()):
+        try:
+            return legacy.read_text().strip()
+        except OSError:
+            return ""
+    if not key_id and not ident:
+        # Nothing configured yet: a parked key is what "the key" means. This is
+        # the state right after `mi agent key` before a provider is chosen.
+        pending = CONFIG_DIR / KEY_DIR / "_pending.key"
+        if pending.is_file():
+            return _safe_read(pending)
+        stored = [k for k in _stored_key_files() if k.name != "_pending.key"]
+        if len(stored) == 1:
+            return _safe_read(stored[0])
+    return ""
+
+
+def _adopt_pending(config: AgentConfig) -> None:
+    """Move a key entered before the provider was known into its own file.
+
+    Without this, `mi agent key` followed by `mi agent cloud ...` leaves the key
+    parked and the provider looking unconfigured — which is exactly the
+    "I entered it and it was not there" report this feature exists to fix.
+    """
+    pending = CONFIG_DIR / KEY_DIR / "_pending.key"
+    if not pending.is_file():
+        return
+    ident = config.key_id()
+    if not ident:
+        return
+    target = key_path(ident)
+    if target.exists():
+        return                     # a real key for this provider wins
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(pending, target)
+    os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+    target.with_suffix(".id").write_text(ident + "\n")
+
+
+def _stored_key_files() -> list[Path]:
+    folder = CONFIG_DIR / KEY_DIR
+    return sorted(p for p in folder.glob("*.key") if p.name != "_pending.key") if folder.is_dir() else []
+
+
+def list_keys() -> list[dict]:
+    """Every stored credential, with a hint and never the key itself.
+
+    ``in_use`` marks the one the current configuration would send. This is what
+    the settings screen lists so you can see what is kept and switch without
+    re-typing.
+    """
+    folder = CONFIG_DIR / KEY_DIR
+    current = ""
+    try:
+        current = load().key_id()
+    except AgentConfigError:
+        pass
+    out = []
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.key")):
+            if path.name == "_pending.key":
+                continue      # not yet attached to a provider; shown via has_key
+            ident = _read_id(path)
+            out.append({
+                "id": ident or path.stem,
+                "hint": _hint(_safe_read(path)),
+                "path": str(path),
+                "in_use": bool(ident) and ident == current,
+            })
+    legacy = CONFIG_DIR / LEGACY_KEY_FILE
+    if legacy.is_file() and not out:
+        # Only worth showing while it is the one credential in use; once a
+        # provider has its own key the old file is just a leftover.
+        out.append({
+            "id": "(旧形式の単一キー)",
+            "hint": _hint(_safe_read(legacy)),
+            "path": str(legacy),
+            "in_use": False,
+            "legacy": True,
+        })
+    return out
+
+
+def _safe_read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
     except OSError:
         return ""
+
+
+def _read_id(path: Path) -> str:
+    """The provider id, stored beside the key so the list needs no reverse map."""
+    try:
+        return (path.with_suffix(".id")).read_text().strip()
+    except OSError:
+        return ""
+
+
+def _hint(secret: str) -> str:
+    """First 4 and last 4 characters. Enough to tell two keys apart, not to use."""
+    if not secret:
+        return ""
+    if len(secret) <= 12:
+        return "…" + secret[-2:]
+    return secret[:4] + "…" + secret[-4:]
 
 
 def models_json_path() -> Path:

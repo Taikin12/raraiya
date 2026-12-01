@@ -460,6 +460,9 @@ class App:
             "cloud": _cloud_presets(),
             "local": _local_presets(),
             "agent": self.chat_status(),
+            # Hints only: the screen lists what is kept so a provider can be
+            # switched without re-typing a key that is already stored.
+            "keys": agentconfig_mod.list_keys(),
         }
 
     def save_agent_config(self, payload: dict) -> dict:

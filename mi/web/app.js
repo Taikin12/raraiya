@@ -1103,6 +1103,28 @@ function renderAgentForm() {
     warningEl.hidden = true;
   }
 
+  // Stored credentials, hints only. Listing them is what lets you switch back
+  // to a provider whose key is already kept without retyping it.
+  const keystore = $("#agent-keystore");
+  const keyList = $("#agent-key-list");
+  const keys = agent.data.keys || [];
+  if (keys.length) {
+    keystore.hidden = false;
+    keyList.innerHTML = keys.map((k) => {
+      const mark = k.in_use ? "使用中" : "";
+      const legacy = k.legacy ? "旧形式" : "";
+      const badge = [mark, legacy].filter(Boolean).join(" · ");
+      return `<li class="agent-key-item">
+        <button type="button" class="agent-key-use" data-key-id="${esc(k.id)}" data-key-legacy="${k.legacy ? "1" : ""}">${esc(k.id)}</button>
+        <span class="agent-key-hint mono">${esc(k.hint)}</span>
+        ${badge ? `<span class="tag">${esc(badge)}</span>` : ""}
+      </li>`;
+    }).join("");
+  } else {
+    keystore.hidden = true;
+    keyList.innerHTML = "";
+  }
+
   // Populate cloud presets.
   const cloudProvider = $("#agent-cloud-provider");
   cloudProvider.innerHTML = cloud.map((p) =>
@@ -1284,6 +1306,23 @@ function initAgentForm() {
     void listModels($("#agent-list-models"), $("#agent-models-note")));
   $("#agent-list-models-local").addEventListener("click", () =>
     void listModels($("#agent-list-models-local"), $("#agent-models-note-local")));
+
+  $("#agent-key-list").addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".agent-key-use");
+    if (!btn || btn.dataset.keyLegacy) return;
+    const id = btn.dataset.keyId;
+    const select = $("#agent-cloud-provider");
+    const isKnown = [...select.options].some((o) => o.value === id);
+    if (isKnown) {
+      select.value = id;
+      $("#agent-custom-fields").hidden = true;
+    } else {
+      select.value = AGENT_OTHER;
+      $("#agent-custom-fields").hidden = false;
+      $("#agent-custom-provider").value = id;
+    }
+    toast(`${id} のキーを使います（保存で確定）`);
+  });
 
   $("#agent-cloud-provider").addEventListener("change", () => {
     $("#agent-custom-fields").hidden = $("#agent-cloud-provider").value !== AGENT_OTHER;

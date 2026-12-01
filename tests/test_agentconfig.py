@@ -123,8 +123,8 @@ def test_key_never_appears_in_models_or_agent_or_settings_json(_isolate_config):
 
 
 def test_key_file_mode_is_0600(_isolate_config):
-    ac.set_key("sk-test-mode")
-    key_path = _isolate_config["cfg"] / ac.KEY_FILE
+    ac.set_key("sk-test-mode", "openai")
+    key_path = ac.key_path("openai")
     assert key_path.is_file()
     assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
 
@@ -288,11 +288,11 @@ def test_probe_on_cloud_returns_ok_with_note():
 
 
 def test_clear_key_removes_file_and_read_key_returns_empty(_isolate_config):
-    ac.set_key("sk-to-clear")
-    assert ac.read_key() == "sk-to-clear"
-    ac.clear_key()
-    assert ac.read_key() == ""
-    assert not (_isolate_config["cfg"] / ac.KEY_FILE).exists()
+    ac.set_key("sk-to-clear", "openai")
+    assert ac.read_key("openai") == "sk-to-clear"
+    ac.clear_key("openai")
+    assert ac.read_key("openai") == ""
+    assert not ac.key_path("openai").exists()
     # Calling clear_key again when already absent is a no-op.
     ac.clear_key()
     assert ac.read_key() == ""
@@ -521,3 +521,78 @@ def test_probe_models_reports_a_401_as_a_result(monkeypatch):
     got = ac.probe(models=True)
     assert got["ok"] is False
     assert got["http"] == "401"
+
+
+# ------------------------------------------------------- several stored keys
+
+def test_two_providers_keep_separate_keys():
+    """Trying a second provider must not destroy the first credential.
+
+    The single agent.key meant `mi agent key` for a new provider silently
+    overwrote the old one, so switching back cost you the key each time.
+    """
+    ac.set_key("sk-deepseek-1111", "deepseek")
+    ac.set_key("sk-openai-2222", "openai")
+
+    ac.save(ac.AgentConfig(kind="cloud", provider="deepseek", model="deepseek-chat"))
+    assert ac.read_key() == "sk-deepseek-1111"
+
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+    assert ac.read_key() == "sk-openai-2222"
+    # and the other is still there
+    assert ac.read_key("deepseek") == "sk-deepseek-1111"
+
+
+def test_list_keys_shows_hints_and_never_the_key():
+    ac.set_key("sk-aaaa-bbbb-cccc", "openai")
+    ac.set_key("sk-dddd-eeee-ffff", "deepseek")
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+
+    rows = ac.list_keys()
+    by_id = {r["id"]: r for r in rows}
+    assert set(by_id) == {"openai", "deepseek"}
+    assert by_id["openai"]["in_use"] is True
+    assert by_id["deepseek"]["in_use"] is False
+    dump = json.dumps(rows)
+    assert "sk-aaaa-bbbb-cccc" not in dump and "sk-dddd-eeee-ffff" not in dump
+
+
+def test_key_entered_before_the_provider_is_adopted_on_save():
+    """`mi agent key` then `mi agent cloud ...` must end up connected.
+
+    This is the exact order a new user follows, and the key used to stay parked
+    in a placeholder while the provider reported "no key".
+    """
+    ac.set_key("sk-early-1234")
+    assert ac.read_key() == "sk-early-1234"       # visible before a provider exists
+
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+    assert ac.load().has_key() is True
+    assert ac.read_key("openai") == "sk-early-1234"
+    assert ac.agent_env()["RARAIYA_AGENT_KEY"] == "sk-early-1234"
+
+
+def test_a_real_key_beats_an_adopted_one():
+    ac.set_key("sk-for-openai", "openai")
+    ac.set_key("sk-parked")                        # no provider yet -> parked
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+    assert ac.read_key("openai") == "sk-for-openai"
+
+
+def test_switching_provider_keeps_each_key_with_cli():
+    from mi import cli
+
+    ac.set_key("sk-1111", "deepseek")
+    ac.set_key("sk-2222", "openai")
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+    assert cli.main(["agent", "use-key", "--name", "deepseek"]) == 0
+    assert ac.load().provider == "deepseek"
+    assert ac.read_key() == "sk-1111"
+    assert ac.read_key("openai") == "sk-2222"
+
+
+def test_use_key_refuses_a_provider_that_has_no_stored_key():
+    from mi import cli
+
+    ac.save(ac.AgentConfig(kind="cloud", provider="openai", model="gpt-5"))
+    assert cli.main(["agent", "use-key", "--name", "gemini"]) == 1
