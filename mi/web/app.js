@@ -255,7 +255,7 @@ function activate(id) {
   }
   if (id.startsWith("home:")) void loadHome();
   if (id.startsWith("notes:")) void loadNotes();
-  if (id.startsWith("records:")) void loadRecords();
+  if (id.startsWith("records:")) void loadRecords().then(revealSelected);
   if (id.startsWith("proposals:")) void loadProposals();
   if (id.startsWith("jobs:")) void loadJobs();
   if (id.startsWith("run:")) void loadRun();
@@ -464,6 +464,13 @@ function renderStats(grouped) {
     [grouped.length, "条件数"], [fmt(median), "中央値"],
     [fmt(best.value), `最良（${dir}）`], [fmt(maxSd), "最大 sd"],
   ].map(([n, l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join("");
+}
+
+function revealSelected() {
+  // With a few hundred rows the selected record is usually off-screen, so
+  // clicking one in the sidebar looked like it did nothing.
+  const row = document.querySelector("#table tr.sel");
+  if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function renderTable(grouped, unit) {
@@ -2046,9 +2053,16 @@ async function loadSideRecords() {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "side-row";
+      // The record id already starts with the stage ("screen/chgnet/Ag_100/H"),
+      // so showing the stage alone made every row read "screen" and there was no
+      // way to tell them apart. Show what varies; keep the stage as the meta.
+      const full = r.record || "";
+      const stage = r.stage || full.split("/")[0] || "";
+      const rest = full.startsWith(stage + "/") ? full.slice(stage.length + 1) : full;
+      row.title = full;
       row.innerHTML =
-        `<span class="nm">${esc(r.stage || r.record)}</span>` +
-        `<span class="meta">${esc(r.record?.slice(0, 8) || "")}</span>`;
+        `<span class="nm">${esc(rest || stage)}</span>` +
+        `<span class="meta">${esc(stage)}</span>`;
       row.addEventListener("click", () => {
         state.selected = r.record;
         activate(ensureTab("records", "main", "記録"));
