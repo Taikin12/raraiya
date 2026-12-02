@@ -277,6 +277,8 @@ mi serve -w ~/lab --allow-write      # start with one root and allow opening oth
 
 実行中に開いたルートはプロセスの寿命の間保持される。`-w` は即座に利用可能なものを設定する。フォルダを開くには `--allow-write` が必要である。ファイル API の到達範囲を広げるためである。
 
+最後に有効化したルートは `~/.mi-harness/server-state.json` に記憶され、再起動時に `-w` のルートと並べて復元される（`--no-restore` で無効）。
+
 ## Web UI
 
 ```console
