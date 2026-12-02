@@ -466,6 +466,52 @@ function renderStats(grouped) {
   ].map(([n, l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join("");
 }
 
+async function openRecord(recordId) {
+  // Selecting a record must do something visible even when the row is filtered
+  // out of the current metric/method series, so the detail is fetched directly
+  // rather than relying on the table highlight.
+  state.selected = recordId;
+  activate(ensureTab("records", "main", "記録"));
+  const box = $("#record-detail");
+  if (!box) return;
+  box.hidden = false;
+  box.innerHTML = `<div class="dim small">読み込み中…</div>`;
+  try {
+    const d = await api(`${API}/record/${encodeURIComponent(recordId)}`);
+    renderRecordDetail(recordId, d);
+  } catch (err) {
+    box.innerHTML = `<div class="dim small">${esc(recordId)} を読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+function renderRecordDetail(recordId, d) {
+  const box = $("#record-detail");
+  if (!box || !d) return;
+  const params = d.params || {};
+  const paramRows = Object.entries(params).map(([k, v]) =>
+    `<div><dt>${esc(k)}</dt><dd class="mono">${esc(typeof v === "object" ? JSON.stringify(v) : String(v))}</dd></div>`
+  ).join("");
+  const metrics = (d.metrics || []).map((m) => {
+    const sd = m.sd != null ? ` ± ${esc(String(m.sd))}` : "";
+    const site = m.site ? ` <span class="tag">${esc(m.site)}</span>` : "";
+    return `<li><span class="mono">${esc(m.name)}</span> = ${esc(String(m.value))}${m.unit ? " " + esc(m.unit) : ""}${sd}${site}</li>`;
+  }).join("") || `<li class="dim">指標なし</li>`;
+  const env = d.env || {};
+  const envLine = [env.host && `host=${env.host}`, env.argv && `argv=${env.argv}`, d.exec && `exec=${d.exec}`]
+    .filter(Boolean).join(" · ");
+  box.innerHTML = `
+    <div class="record-detail-head">
+      <strong class="mono">${esc(recordId)}</strong>
+      <button type="button" class="link-btn" id="record-detail-close" aria-label="閉じる">✕</button>
+    </div>
+    <div class="record-detail-body">
+      <dl class="record-meta">${paramRows || "<div class='dim'>条件なし</div>"}</dl>
+      <div class="record-metrics-wrap"><h4>指標</h4><ul class="record-metrics">${metrics}</ul></div>
+    </div>
+    ${envLine ? `<p class="dim small mono">${esc(envLine)}</p>` : ""}`;
+  box.querySelector("#record-detail-close").addEventListener("click", () => { box.hidden = true; });
+}
+
 function revealSelected() {
   // With a few hundred rows the selected record is usually off-screen, so
   // clicking one in the sidebar looked like it did nothing.
@@ -2063,10 +2109,7 @@ async function loadSideRecords() {
       row.innerHTML =
         `<span class="nm">${esc(rest || stage)}</span>` +
         `<span class="meta">${esc(stage)}</span>`;
-      row.addEventListener("click", () => {
-        state.selected = r.record;
-        activate(ensureTab("records", "main", "記録"));
-      });
+      row.addEventListener("click", () => void openRecord(r.record));
       box.appendChild(row);
     }
   } catch (err) {
@@ -2643,11 +2686,11 @@ async function boot() {
   $("#grouped").onchange = () => void loadRecords();
   $("#chart").addEventListener("click", (ev) => {
     const g = ev.target.closest("[data-record]");
-    if (g) { state.selected = g.dataset.record; void loadRecords(); }
+    if (g) void openRecord(g.dataset.record);
   });
   $("#table").addEventListener("click", (ev) => {
     const tr = ev.target.closest("[data-record]");
-    if (tr) { state.selected = tr.dataset.record; void loadRecords(); }
+    if (tr) void openRecord(tr.dataset.record);
   });
   $("#legend").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-family]");
@@ -2659,7 +2702,7 @@ async function boot() {
 
   $("#pane-home").addEventListener("click", (ev) => {
     const rec = ev.target.closest("[data-record]");
-    if (rec) { state.selected = rec.dataset.record; activate(ensureTab("records", "main", "記録")); return; }
+    if (rec) { void openRecord(rec.dataset.record); return; }
     const metric = ev.target.closest("[data-metric]");
     if (metric) {
       $("#metric").value = metric.dataset.metric;
