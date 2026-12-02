@@ -870,6 +870,29 @@ def cmd_collect(args) -> int:
     return 0
 
 
+def cmd_storage(args) -> int:
+    """Where the data lives, and whether those places are really there."""
+    from . import storage
+
+    project = _project(args)
+    data = storage.report(project)
+    if args.json:
+        emit(data, True)
+        return 1 if data["problems"] else 0
+
+    print(f"{data['project']}  require_mount: {'yes' if data['require_mount'] else 'no'}")
+    for entry in data["entries"]:
+        free = ""
+        if entry.get("free_bytes") is not None:
+            free = f"  {entry['free_bytes'] / 1e9:.1f} GB free"
+        print(f"  {entry['name']:<11} {entry['path']}")
+        print(f"              exists={entry['exists']}  mount={entry['mount']}"
+              f"  writable={entry['writable']}{free}")
+    for problem in data["problems"]:
+        print(f"  NG: {problem}", file=sys.stderr)
+    return 1 if data["problems"] else 0
+
+
 def cmd_ingest(args) -> int:
     """Turn existing native output into records without running anything.
 
@@ -877,6 +900,12 @@ def cmd_ingest(args) -> int:
     them under the harness. It is also what the tests use.
     """
     project = _project(args)
+    from . import storage as storage_mod
+    try:
+        storage_mod.ensure(project)
+    except storage_mod.StorageError as exc:
+        print(f"storage: {exc}", file=sys.stderr)
+        return 1
     plugin = load_plugin(args.plugin or project.plugin)
     stage = args.stage
     ctx = ExecContext(
@@ -1034,6 +1063,12 @@ def cmd_plan(args) -> int:
 
 def cmd_run(args) -> int:
     project = _project(args)
+    from . import storage as storage_mod
+    try:
+        storage_mod.ensure(project)
+    except storage_mod.StorageError as exc:
+        print(f"storage: {exc}", file=sys.stderr)
+        return 1
     stages = manifest_mod.order(project, args.stage)
     for name in stages:
         stage = project.stage(name)
@@ -1448,6 +1483,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--actor", default="", metavar="NAME",
                    help="who is doing this (default: $MI_ACTOR, then the OS user)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("storage", help="where the data lives, and whether it is mounted")
+    s.set_defaults(func=cmd_storage)
 
     s = sub.add_parser("status", help="project summary")
     s.set_defaults(func=cmd_status)

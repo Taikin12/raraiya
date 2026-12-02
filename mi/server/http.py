@@ -34,6 +34,7 @@ from .. import literature as literature_mod
 from .. import manifest as manifest_mod
 from .. import optimize as optimize_mod
 from .. import scaffold as scaffold_mod
+from .. import storage as storage_mod
 from .. import config as config_mod
 from .. import identity as identity_mod
 from .. import nodes as nodes_mod
@@ -913,6 +914,10 @@ class App:
 
     # -------------------------------------------------- plugins / nodes / plan
 
+    def storage(self, project_name: str = "", root_id: str = "") -> dict:
+        project = self.project(project_name, root_id)
+        return storage_mod.report(project)
+
     def plugins(self) -> dict:
         """List the plugins the harness can load.
 
@@ -1093,6 +1098,7 @@ class App:
         if not stage_name:
             return {"error": "stage is required"}
         stage = project.stage(stage_name)  # raises if unknown
+        storage_mod.ensure(project)
         params = payload.get("params") or {}
         try:
             argv = runner_argv(project, stage, params)
@@ -1560,6 +1566,8 @@ def make_handler(app: App):
                     # whole history.
                     last_id = query.get("last_id") or self.headers.get("Last-Event-ID") or 0
                     return self._sse(int(last_id), query)
+                if path == "/api/storage":
+                    return self._json(app.storage(project, root_id))
                 if path == "/api/plugins":
                     return self._json(app.plugins())
                 if path == "/api/nodes":
@@ -1584,6 +1592,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:
                 return self._json({"error": str(exc)}, 400)
+            except storage_mod.StorageError as exc:
+                return self._json({"error": str(exc)}, 409)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
             except ReadOnly as exc:
@@ -1703,6 +1713,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 403)
             except proposal_mod.ProposalError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except storage_mod.StorageError as exc:
+                return self._json({"error": str(exc)}, 409)
             except config_mod.ConfigError as exc:
                 return self._json({"error": str(exc)}, 422)
             except agentconfig_mod.AgentConfigError as exc:

@@ -56,6 +56,8 @@ class Project:
     targets: dict[str, Target]
     stages: dict[str, Stage]
     plugin: str = "generic"
+    #: refuse to run unless result_dir/native_dir are mount points
+    require_mount: bool = False
     raw: dict = field(default_factory=dict)
 
     @property
@@ -145,6 +147,7 @@ def load(path: Path | str | None = None) -> Project:
         targets=targets,
         stages=stages,
         plugin=project.get("plugin", "generic"),
+        require_mount=bool(project.get("require_mount", False)),
         raw=data,
     )
 

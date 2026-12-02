@@ -304,6 +304,36 @@ Two behaviours worth knowing:
 GPU slots are claimed with lock files, so two terminals cannot both take GPU 0,
 and `CUDA_VISIBLE_DEVICES` is set for you.
 
+## Storage: local records, external bulk
+
+Records are small (a whole screening campaign is a few hundred KB) and are the
+truth, so keep them with the code and in git. The bulky output — relaxed
+structures, trajectories, DFT scratch — is what belongs on a mounted volume.
+
+```toml
+[project]
+result_dir = "runs"                  # keep this local and committed
+native_dir = "/mnt/nas/proj/native"  # absolute: any mounted filesystem
+require_mount = true                 # refuse to run if that mount is absent
+```
+
+`require_mount` exists for one specific accident: when a mount is missing, the
+directory still exists on the root filesystem, so a run would quietly fill the
+system disk. With it on, `mi run` / `mi ingest` refuse instead, and so does a
+queue submission over the API. Projects that stay local are unaffected.
+
+```console
+$ mi storage
+her  require_mount: no
+  result_dir  /home/user/proj/runs
+              exists=True  mount=False  writable=True  32.7 GB free
+  native_dir  /home/user/proj/native
+              exists=False mount=False  writable=True  32.7 GB free
+```
+
+It exits non-zero when a required mount is missing, so a timer or CI can watch
+it. `GET /api/storage` returns the same report for the viewer.
+
 ## Workspaces: open a folder, switch, come back
 
 Like an editor. The sidebar header opens a folder picker: navigate to any

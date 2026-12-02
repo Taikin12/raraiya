@@ -257,6 +257,39 @@ gpu = 1
 
 GPU スロットはロックファイルで占有されるため、二つの端末が同時に GPU 0 を取ることはない。`CUDA_VISIBLE_DEVICES` も自動的に設定される。
 
+## ストレージ：record はローカル、大きいものは外部
+
+record は小さく（1 回のスクリーニング全体でも数百 KB）、そして真実なので、
+コードと一緒に git に置く。大きいもの（最適化構造、軌跡、DFT のスクラッチ）が
+マウントされたボリュームに置く対象である。
+
+```toml
+[project]
+result_dir = "runs"                  # ローカル＋コミット
+native_dir = "/mnt/nas/proj/native"  # 絶対パス：任意のマウント先
+require_mount = true                 # マウントが無ければ実行しない
+```
+
+`require_mount` は特定の事故のためにある。マウントが外れていてもディレクトリは
+ルートファイルシステム上に存在するため、そのまま実行すると**システムディスクを
+静かに埋める**。有効にすると `mi run` / `mi ingest` と API からの投入が拒否される。
+ローカルのままのプロジェクトには影響しない。
+
+```console
+$ mi storage
+her  require_mount: no
+  result_dir  /home/user/proj/runs
+              exists=True  mount=False  writable=True  32.7 GB free
+  native_dir  /home/user/proj/native
+              exists=False mount=False  writable=True  32.7 GB free
+```
+
+必須のマウントが無いときは非ゼロで終了するので、タイマーや CI から監視できる。
+`GET /api/storage` はビューア用に同じ内容を返す。
+
+失敗時の方針：マウントが無ければ**実行しない**（record を作らない）。record は
+あって native が無い状態は有効で、レポートは出せる。
+
 ## ワークスペース：フォルダを開き、切り替え、戻る
 
 エディタと同じである。サイドバーのヘッダからフォルダピッカーが開く。任意のディレクトリに移動して開く。切り替えると、ツリー・エディタ・レコード・ノート・設定の対象が変わる。

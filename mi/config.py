@@ -40,7 +40,8 @@ STAGE_FIELDS = [
     ("outputs", list),
 ]
 TARGET_FIELDS = [("kind", str), ("host", str), ("workdir", str), ("prefix", list)]
-PROJECT_FIELDS = [("name", str), ("plugin", str), ("result_dir", str), ("native_dir", str)]
+PROJECT_FIELDS = [("name", str), ("plugin", str), ("result_dir", str), ("native_dir", str),
+                  ("require_mount", bool)]
 
 
 class ConfigError(RuntimeError):

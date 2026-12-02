@@ -434,6 +434,34 @@ GPU スロットはロックファイルで管理される。2 つの端末が�
 3. `exit_code.txt` をポーリングし、`kill -0` でプロセスの存否を確認する
 4. ログは逐次読み込まれるため、`mi jobs --watch` はローカルと同じように動く
 
+### 外部ストレージ（NAS など）に置く
+
+record は小さく真実なので、プロジェクトの `runs/` に置いて git で管理する。
+大きい生成物だけを外部に出す。
+
+```toml
+[project]
+result_dir = "runs"                  # ローカル＋コミット
+native_dir = "/mnt/nas/proj/native"  # 絶対パス
+require_mount = true                 # マウントが無ければ実行しない
+```
+
+`require_mount = true` のとき、`mi run` / `mi ingest` と API からの投入は、
+`result_dir` / `native_dir` がマウントポイントでなければ**拒否**される。マウントが
+外れた状態でローカルのルートディスクに書き込んでしまう事故を防ぐためである。
+
+```console
+$ mi storage
+her  require_mount: no
+  result_dir  /home/user/proj/runs
+              exists=True  mount=False  writable=True  32.7 GB free
+  native_dir  /home/user/proj/native
+              exists=False mount=False  writable=True  32.7 GB free
+```
+
+必須のマウントが無いときは非ゼロで終了する。`GET /api/storage` も同じ内容を返す。
+ローカルのままのプロジェクトは何も変わらない。
+
 ## 8. Web UI を使う
 
 Web UI は、CLI と同じ API のビューアである。
