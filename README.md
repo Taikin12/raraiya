@@ -544,6 +544,8 @@ mi/                  Python package (stdlib only, no numpy)
   plugins/           bundled plugins (generic, her)
 extensions/mi.ts     Pi extension
 skills/mi/           domain guidance for the agent
+skills/mi-project/   how to set up and operate a project
+skills/raraiya-dev/  how to change the harness itself
 prompts/             reusable prompts
 examples/screening/        a working example with fixture data
 examples/workspace/  three projects, two of them empty
