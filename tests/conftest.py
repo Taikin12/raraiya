@@ -21,6 +21,15 @@ from pathlib import Path
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _isolated_server_state(tmp_path, monkeypatch):
+    """Never write the developer's real ~/.mi-harness/server-state.json."""
+    from mi.server import state
+    cfg = tmp_path / "statecfg"
+    cfg.mkdir()
+    monkeypatch.setattr(state, "CONFIG_DIR", cfg)
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MI_BIN = REPO_ROOT / ".venv" / "bin" / "mi"
 LOCAL_CHROMIUM = (
@@ -128,6 +137,10 @@ def live_server(tmp_path_factory):
 
     env = os.environ.copy()
     env["PATH"] = f"{REPO_ROOT / '.venv' / 'bin'}:{env.get('PATH', '')}"
+    # A temp config: otherwise the server restores whatever root the developer
+    # last opened and the assertions below see the wrong project.
+    env["MI_CONFIG_DIR"] = str(root / "cfg")
+    env["PI_CODING_AGENT_DIR"] = str(root / "pi")
 
     new = subprocess.run(
         [str(MI_BIN), "new", project_name, str(project_root)],

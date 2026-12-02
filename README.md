@@ -326,7 +326,11 @@ mi serve -w ~/lab --allow-write      # start with one root and allow opening oth
 ```
 
 Roots opened at runtime are kept for the life of the process; `-w` sets the ones
-available immediately. Opening a folder needs `--allow-write`, since it widens
+available immediately.
+The server remembers the root you last activated (`~/.mi-harness/server-state.json`)
+and reopens it on restart, alongside whatever `-w` says; `--no-restore` turns that
+off.
+ Opening a folder needs `--allow-write`, since it widens
 what the file API can reach.
 
 ## Web UI

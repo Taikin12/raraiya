@@ -45,6 +45,7 @@ from .. import registry, report, runner
 from ..plugin import load as load_plugin
 from .. import workspace as workspace_mod
 from . import files as files_mod
+from . import state as state_mod
 from .events import Bus
 from .queue import Queue
 from .worker import Runner
@@ -98,13 +99,23 @@ class App:
     def workspaces(self) -> dict:
         return self.spaces.as_dict()
 
+    def _remember(self) -> None:
+        """Persist the active root so a restart comes back here."""
+        try:
+            state_mod.save(str(self.spaces.active.path),
+                           [str(r.path) for r in self.spaces.all()])
+        except Exception:
+            pass    # never let bookkeeping break the request
+
     def activate_workspace(self, root_id: str) -> dict:
         self.spaces.activate(root_id)
+        self._remember()
         self.bus.publish("workspace.activated", id=root_id)
         return self.workspaces()
 
     def reopen_workspace(self, root_id: str) -> dict:
         self.spaces.reopen(root_id)
+        self._remember()
         self.bus.publish("workspace.reloaded", id=root_id)
         return self.workspaces()
 
@@ -159,6 +170,7 @@ class App:
         if not path:
             return {"error": "path is required"}
         root = self.spaces.open(Path(path).expanduser())
+        self._remember()
         self.bus.publish("workspace.opened", path=path, id=root.id)
         return self.workspaces()
 
@@ -1751,10 +1763,26 @@ def make_handler(app: App):
     return Handler
 
 
+def restore_last_workspace(app) -> None:
+    """Make the root remembered from the previous run active, if it still exists.
+
+    It is added alongside any ``-w`` roots rather than replacing them, so the
+    unit's default stays available if the user wants it back.
+    """
+    remembered = state_mod.remembered()
+    if remembered is None:
+        return
+    try:
+        root = app.spaces.open(remembered)
+        app.spaces.activate(root.id)
+    except WorkspaceError:
+        return
+
+
 def serve(root: Path | None = None, *, roots: list[Path] | None = None,
           host: str = "127.0.0.1", port: int = 8099,
           workers: int = 1, allow_write: bool = False, token: str = "",
-          agent_command: str = "") -> None:
+          agent_command: str = "", restore: bool = True) -> None:
     agent = None
     if agent_command:
         from .agent import RpcAgent
@@ -1764,6 +1792,11 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
         agent = _AgentProxy(agent_command, first)
     app = App(root, roots=roots, workers=workers, allow_write=allow_write,
               token=token, agent=agent)
+    if restore:
+        restore_last_workspace(app)
+    # Record the root we actually started on, so the file is authoritative even
+    # if the user never opens another folder.
+    app._remember()
     _start_notifier(app)
     _start_recovery(app)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
