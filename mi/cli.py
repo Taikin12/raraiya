@@ -2,7 +2,7 @@
 
 Everything the web UI does is available here. Commands split in two:
 
-* **local** — status, records, plan, run, approve, propose, report, note, new:
+* **local** — status, brief, records, plan, run, approve, propose, report, note, new:
   they read the project and write records directly.
 * **server-backed** — jobs, chat, files, settings: they talk to a running
   ``mi serve`` (``--server``, ``$MI_SERVER``, or localhost:8099), because they
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import brief as brief_mod
 from . import client as client_mod
 from . import manifest as manifest_mod
 from . import curate as curate_mod
@@ -1362,6 +1363,21 @@ def cmd_note(args) -> int:
     return 3 if resolved["unresolved"] else 0
 
 
+def cmd_brief(args) -> int:
+    """Print the deterministic planning brief."""
+    project = _project(args)
+    db = _db(project)
+    try:
+        data = brief_mod.build(project, db)
+    finally:
+        db.close()
+    if args.json:
+        emit(data, True)
+    else:
+        print(brief_mod.render(data))
+    return 0
+
+
 def cmd_report(args) -> int:
     project = _project(args)
     plugin = load_plugin(project.plugin)
@@ -1621,6 +1637,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--body", default="")
     s.add_argument("--author")
     s.set_defaults(func=cmd_note)
+
+    s = sub.add_parser("brief", help="deterministic brief for planning experiments")
+    s.set_defaults(func=cmd_brief)
 
     s = sub.add_parser("report", help="generate a note (and optionally a deck)")
     s.add_argument("--metric")

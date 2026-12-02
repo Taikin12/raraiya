@@ -727,3 +727,186 @@ def test_message_normalization_tool_call_and_result():
     assert r2["toolResult"]["name"] == "bash"
     assert r2["toolResult"]["text"] == "file1\nfile2"
     assert r2["toolResult"]["isError"] is False
+
+
+# ---------------------------------------------------------------- todo
+
+
+def test_todo_is_empty_on_a_fresh_project(server):
+    client, _app, _tmp = server
+    assert client.get("/api/todo") == {"items": [], "total": 0}
+
+
+def test_todo_counts_only_pending_proposals(server):
+    from mi import proposal as proposal_mod
+
+    client, _app, tmp = server
+    root = tmp / "one"
+    proposal_mod.write(root, proposal_mod.Proposal(
+        project="one", id="pending", title="dG_H: NiFe", metric="dG_H"))
+    proposal_mod.write(root, proposal_mod.Proposal(
+        project="one", id="approved", title="dG_H: NiCu", metric="dG_H",
+        status="approved"))
+
+    data = client.get("/api/todo")
+    assert [i["kind"] for i in data["items"]] == ["proposal"]
+    item = data["items"][0]
+    assert item["severity"] == "attention"
+    assert item["count"] == 1
+    assert item["link"] == {"pane": "proposals"}
+    assert "dG_H: NiFe" in item["detail"]
+    assert "dG_H: NiCu" not in item["detail"]
+    assert data["total"] == sum(i["count"] for i in data["items"])
+
+
+def test_todo_counts_dropped_curate_rows(server):
+    client, _app, tmp = server
+    root = tmp / "one"
+    dropped = root / "runs" / "exp" / "curate" / "report.json"
+    dropped.parent.mkdir(parents=True)
+    dropped.write_text(json.dumps({"dropped": 2}))
+    clean = root / "runs" / "clean" / "curate" / "report.json"
+    clean.parent.mkdir(parents=True)
+    clean.write_text(json.dumps({"dropped": 0}))
+
+    data = client.get("/api/todo")
+    assert [i["kind"] for i in data["items"]] == ["curate"]
+    item = data["items"][0]
+    assert item["severity"] == "info"
+    assert item["count"] == 2
+    assert item["link"] == {"pane": "run"}
+    assert "exp: 2 行" in item["detail"]
+    assert "clean" not in item["detail"]
+
+
+def test_todo_reports_failed_jobs(server):
+    client, app, tmp = server
+    (tmp / "one" / "scripts" / "run.py").write_text("raise SystemExit(3)\n")
+    job = app.queue.submit("one", "run", ["x"], {})
+
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if app.queue.get(job.id).status in ("failed", "done"):
+            break
+        time.sleep(0.05)
+    assert app.queue.get(job.id).status == "failed"
+
+    data = client.get("/api/todo")
+    items = [i for i in data["items"] if i["kind"] == "job"]
+    assert len(items) == 1
+    item = items[0]
+    assert item["severity"] == "error"
+    assert item["count"] >= 1
+    assert item["link"] == {"pane": "jobs"}
+    assert job.id in item["detail"]
+    assert data["total"] == sum(i["count"] for i in data["items"])
+
+
+def test_todo_orders_by_severity_and_sums_counts(server):
+    from mi import proposal as proposal_mod
+
+    client, _app, tmp = server
+    root = tmp / "one"
+    proposal_mod.write(root, proposal_mod.Proposal(
+        project="one", id="p1", title="dG_H: NiFe", metric="dG_H"))
+    proposal_mod.write(root, proposal_mod.Proposal(
+        project="one", id="p2", title="dG_H: NiCo", metric="dG_H"))
+    report = root / "runs" / "exp" / "curate" / "report.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"dropped": 4}))
+
+    data = client.get("/api/todo")
+    assert [i["severity"] for i in data["items"]] == ["attention", "info"]
+    assert data["total"] == 6
+    assert data["total"] == sum(i["count"] for i in data["items"])
+
+
+# ---------------------------------------------------------------- brief
+
+
+def test_brief_returns_records_markdown_and_no_failed_jobs(server):
+    client, _app, tmp = server
+    root = tmp / "one"
+    for i in range(3):
+        record = Record(
+            project="one",
+            record=f"run/exp/{i}",
+            stage="run",
+            params={"T_K": 300.0, "level": float(i)},
+            metrics=[Metric("level", float(i), "unit")],
+            exec_id="exp",
+            env={"host": "test"},
+        )
+        target = root / "runs" / "run" / "exp" / f"run__exp__{i}"
+        write_record(target, record)
+
+    data = client.get("/api/brief")
+
+    assert data["brief"]["records"] > 0
+    assert data["brief"]["metrics"]
+    assert data["markdown"]
+    assert data["failed_jobs"] == 0
+
+
+def test_brief_works_on_read_only_server(readonly_server):
+    client, _app, _tmp = readonly_server
+
+    data = client.get("/api/brief")
+
+    assert "brief" in data
+    assert "markdown" in data
+    assert data["failed_jobs"] == 0
+
+
+# ---------------------------------------------------------------- activity
+
+
+def test_activity_empty_project_zero_filled(server):
+    client, _app, _tmp = server
+    data = client.get("/api/activity")
+    assert data["window_days"] == 30
+    assert len(data["days"]) == 30
+    assert data["summary"] == {
+        "active_days": 0, "runs": 0, "records": 0, "proposals": 0,
+    }
+    assert all(
+        d["runs"] == 0 and d["records"] == 0 and d["proposals"] == 0
+        for d in data["days"]
+    )
+
+
+def test_activity_counts_execution_and_records(server):
+    from datetime import datetime, timezone
+
+    from mi import registry
+
+    client, app, _tmp = server
+    project = app.project()
+    today = datetime.now(timezone.utc).date().isoformat()
+    db = registry.connect(project.root / ".mi" / "index.sqlite")
+    db.execute(
+        "INSERT INTO executions (id, project, started_at) VALUES (?,?,?)",
+        ("e1", project.name, f"{today}T10:00:00+00:00"),
+    )
+    db.execute(
+        "INSERT INTO records (id, project, exec_id) VALUES (?,?,?)",
+        ("r1", project.name, "e1"),
+    )
+    db.commit()
+    db.close()
+
+    data = client.get("/api/activity")
+    day = next(d for d in data["days"] if d["date"] == today)
+    assert day["runs"] >= 1
+    assert day["records"] >= 1
+    assert data["summary"]["runs"] >= 1
+    assert data["summary"]["records"] >= 1
+
+
+def test_activity_days_are_clamped_and_bad_values_rejected(server):
+    client, _app, _tmp = server
+    assert client.get("/api/activity", days=0)["window_days"] == 1
+    assert client.get("/api/activity", days=999)["window_days"] == 90
+    with pytest.raises(ServerError) as exc:
+        client.get("/api/activity", days="not-a-number")
+    assert exc.value.status == 400

@@ -27,13 +27,22 @@
       <select id="project" aria-label="プロジェクト"></select>
     </div>
     <nav class="side-switch" role="tablist" aria-label="サイドバー">
-      <button type="button" role="tab" data-side="sessions" aria-selected="true">セッション</button>
+      <button type="button" role="tab" data-side="todo" aria-selected="true">やること</button>
+      <button type="button" role="tab" data-side="sessions" aria-selected="false">セッション</button>
+      <button type="button" role="tab" data-side="proposals" aria-selected="false">提案</button>
       <button type="button" role="tab" data-side="records" aria-selected="false">記録</button>
       <button type="button" role="tab" data-side="notes" aria-selected="false">ノート</button>
       <button type="button" role="tab" data-side="files" aria-selected="false">ファイル</button>
     </nav>
     <div class="side-body">
-      <div id="side-sessions" class="side-list" role="tabpanel" aria-label="セッション一覧"></div>
+      <div id="side-todo" class="side-list" role="tabpanel" aria-label="やること一覧">
+        <div class="activity" id="activity-heatmap" aria-label="直近30日の活動" hidden></div>
+        <div class="activity-summary dim small" id="activity-summary" hidden></div>
+        <div id="todo-items"></div>
+        <button type="button" class="side-new" id="plan-draft-btn">計画の下書きを作る</button>
+      </div>
+      <div id="side-sessions" class="side-list" role="tabpanel" aria-label="セッション一覧" hidden></div>
+      <div id="side-proposals" class="side-list" role="tabpanel" aria-label="提案一覧" hidden></div>
       <div id="side-records" class="side-list" role="tabpanel" aria-label="記録一覧" hidden></div>
       <div id="side-notes" class="side-list" role="tabpanel" aria-label="ノート一覧" hidden></div>
       <div id="side-files" class="side-list" role="tabpanel" aria-label="ファイルツリー" hidden>

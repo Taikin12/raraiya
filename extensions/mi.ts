@@ -396,6 +396,27 @@ export default function (pi: ExtensionAPI) {
   // ---------------------------------------------------------------- new in Wave 3/4
 
   pi.registerTool({
+    name: "mi_note",
+    label: "MI note",
+    description: "Save a plan/summary as a project note.",
+    promptSnippet: "Save a plan or summary as a note.",
+    promptGuidelines: [
+      "Use mi_note for prose and plans; every number must already exist in mi_brief, mi_records or mi_record.",
+      "A note is not evidence and creates no metric or record; results come only from mi_run.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: "Note title" }),
+      body: Type.String({ description: "Markdown body; use only numbers from the brief or records" }),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const out = await mi(pi, ["note", "--new", String(params.title), "--body", String(params.body)], ctx.cwd);
+      if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim());
+      const data = parse<Record<string, unknown>>(out, "mi note");
+      return text(`created notes/${data.id}.md — ${data.title}`, data);
+    },
+  });
+
+  pi.registerTool({
     name: "mi_curate",
     label: "MI curate",
     description:

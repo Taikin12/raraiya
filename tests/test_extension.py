@@ -83,6 +83,7 @@ def test_extension_registers_tools_and_gate(built):
         "mi_status", "mi_records", "mi_record", "mi_plan", "mi_run",
         "mi_approve", "mi_propose", "mi_proposals", "mi_promote",
         "mi_workspace", "mi_new", "mi_report", "mi_curate", "mi_cite",
+        "mi_note",
     }
     assert len(data["tools"]) == len(set(data["tools"]))
     assert data["wellFormed"] is True

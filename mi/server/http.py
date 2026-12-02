@@ -21,12 +21,14 @@ import mimetypes
 import threading
 import time
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import agentconfig as agentconfig_mod
+from .. import brief as brief_mod
 from .. import curate as curate_mod
 from .. import literature as literature_mod
 from .. import manifest as manifest_mod
@@ -778,6 +780,125 @@ class App:
             for _path, p in proposal_mod.discover(project.root)
         ]
 
+    def todo(self, project_name: str = "", root_id: str = "") -> dict:
+        """What the human still has to act on, from state that already exists.
+
+        v1 is deliberately cheap: pending proposals, failed jobs, and curate
+        reports. A verify scan is not included because it can be slow; the
+        on-demand path for that remains ``mi verify``.
+        """
+        project = self.project(project_name, root_id)
+        items: list[dict] = []
+
+        failed = [j for j in self.queue.all(50) if j.status == "failed"]
+        if failed:
+            items.append({
+                "kind": "job",
+                "severity": "error",
+                "title": "失敗したジョブ",
+                "count": len(failed),
+                "detail": "、".join(
+                    f"{j.id} ({j.stage}) exit {j.exit_code}" for j in failed[:3]
+                ),
+                "link": {"pane": "jobs"},
+            })
+
+        pending = [p for p in self.proposals(project_name, root_id)
+                   if p["status"] == "proposed"]
+        if pending:
+            items.append({
+                "kind": "proposal",
+                "severity": "attention",
+                "title": "承認待ちの提案",
+                "count": len(pending),
+                "detail": "、".join(p["title"] for p in pending[:3]),
+                "link": {"pane": "proposals"},
+            })
+
+        dropped = 0
+        examples: list[str] = []
+        runs = project.root / "runs"
+        if runs.is_dir():
+            for report_path in sorted(runs.glob("*/curate/report.json")):
+                try:
+                    data = json.loads(report_path.read_text())
+                except (OSError, json.JSONDecodeError):
+                    continue
+                raw = data.get("dropped", 0)
+                count = raw if isinstance(raw, int) else len(raw) if isinstance(raw, list) else 0
+                if count > 0:
+                    dropped += count
+                    examples.append(f"{report_path.parent.parent.name}: {count} 行")
+        if dropped:
+            items.append({
+                "kind": "curate",
+                "severity": "info",
+                "title": "取り込みで除外された行",
+                "count": dropped,
+                "detail": "、".join(examples[:3]),
+                "link": {"pane": "run"},
+            })
+
+        return {"items": items, "total": sum(item["count"] for item in items)}
+
+    def brief(self, project_name: str = "", root_id: str = "") -> dict:
+        """The deterministic planning brief plus its Markdown rendering.
+
+        Failed jobs come from the same queue snapshot ``todo`` uses, so the
+        agent sees the number the UI already shows.
+        """
+        project = self.project(project_name, root_id)
+        failed = [j for j in self.queue.all(50) if j.status == "failed"]
+        with closing(self.conn(project)) as db:
+            data = brief_mod.build(project, db, failed_jobs=len(failed))
+        return {
+            "brief": data,
+            "markdown": brief_mod.render(data),
+            "failed_jobs": len(failed),
+        }
+
+    def activity(self, days: int = 30, project_name: str = "", root_id: str = "") -> dict:
+        """Daily runs / records / proposals for the heatmap.
+
+        The window ends today (UTC) and is zero-filled so the UI can render a
+        fixed strip without knowing which days had no activity.
+        """
+        project = self.project(project_name, root_id)
+        days = max(1, min(int(days), 90))
+        today = datetime.now(timezone.utc).date()
+        start = today - timedelta(days=days - 1)
+        labels = [(start + timedelta(days=i)).isoformat() for i in range(days)]
+        counts = {label: {"runs": 0, "records": 0, "proposals": 0} for label in labels}
+        start_s = start.isoformat()
+        with closing(self.conn(project)) as db:
+            for row in db.execute(
+                "SELECT substr(started_at,1,10) d, COUNT(*) c FROM executions "
+                "WHERE project=? AND started_at >= ? GROUP BY d",
+                (project.name, start_s),
+            ):
+                if row["d"] in counts:
+                    counts[row["d"]]["runs"] = row["c"]
+            for row in db.execute(
+                "SELECT substr(e.started_at,1,10) d, COUNT(*) c FROM records r "
+                "JOIN executions e ON e.id=r.exec_id "
+                "WHERE r.project=? AND e.started_at >= ? GROUP BY d",
+                (project.name, start_s),
+            ):
+                if row["d"] in counts:
+                    counts[row["d"]]["records"] = row["c"]
+        for _path, proposal in proposal_mod.discover(project.root):
+            day = (proposal.created_at or "")[:10]
+            if day in counts:
+                counts[day]["proposals"] += 1
+        series = [{"date": label, **counts[label]} for label in labels]
+        summary = {
+            "active_days": sum(1 for day in series if day["runs"] or day["records"] or day["proposals"]),
+            "runs": sum(day["runs"] for day in series),
+            "records": sum(day["records"] for day in series),
+            "proposals": sum(day["proposals"] for day in series),
+        }
+        return {"days": series, "summary": summary, "window_days": days}
+
     # -------------------------------------------------- plugins / nodes / plan
 
     def plugins(self) -> dict:
@@ -1368,6 +1489,16 @@ def make_handler(app: App):
                     return self._json(app.series(metric, project, query.get("method", ""), root_id))
                 if path == "/api/proposals":
                     return self._json(app.proposals(project, root_id))
+                if path == "/api/todo":
+                    return self._json(app.todo(project, root_id))
+                if path == "/api/activity":
+                    try:
+                        days = int(query.get("days", "30") or 30)
+                    except ValueError:
+                        return self._json({"error": "days must be an integer"}, 400)
+                    return self._json(app.activity(days, project, root_id))
+                if path == "/api/brief":
+                    return self._json(app.brief(project, root_id))
                 if path.startswith("/api/record/"):
                     detail = app.record(unquote(path[len("/api/record/"):]), project, root_id)
                     return self._json(detail or {"error": "not found"},

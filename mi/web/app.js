@@ -23,7 +23,7 @@ const state = {
   monitoring: { events: [], unseen: 0 },
   jobsDetailId: null,
   jobsPollTimer: null,
-  side: "sessions",    // current sidebar tab
+  side: "todo",        // current sidebar tab
   assistant: {
     connected: false,
     model: null,
@@ -1926,11 +1926,13 @@ function setSideTab(name) {
   document.querySelectorAll(".side-switch button").forEach((b) => {
     b.setAttribute("aria-selected", String(b.dataset.side === name));
   });
-  for (const key of ["sessions", "records", "notes", "files"]) {
+  for (const key of ["todo", "sessions", "proposals", "records", "notes", "files"]) {
     const el = $(`#side-${key}`);
     if (el) el.hidden = key !== name;
   }
-  if (name === "sessions") void loadSideSessions();
+  if (name === "todo") void loadSideTodo();
+  else if (name === "sessions") void loadSideSessions();
+  else if (name === "proposals") void loadSideProposals();
   else if (name === "records") void loadSideRecords();
   else if (name === "notes") void loadSideNotes();
 }
@@ -2087,6 +2089,162 @@ async function loadSideNotes() {
     }
   } catch (err) {
     box.innerHTML = `<div class="side-empty">読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+function setTodoBadge(total) {
+  const btn = document.querySelector('.side-switch button[data-side="todo"]');
+  if (!btn) return;
+  let badge = btn.querySelector(".side-badge");
+  if (total > 0) {
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "side-badge";
+      btn.appendChild(badge);
+    }
+    badge.textContent = String(total);
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+function heatLevel(runs, peak) {
+  if (!runs || !peak) return 0;
+  return Math.max(1, Math.min(4, Math.ceil((runs / peak) * 4)));
+}
+
+async function loadActivity() {
+  const strip = $("#activity-heatmap");
+  const summary = $("#activity-summary");
+  if (!strip || !summary) return;
+  try {
+    const data = await api(`${API}/activity?days=30`);
+    const days = data.days || [];
+    const peak = Math.max(0, ...days.map((d) => d.runs || 0));
+    strip.innerHTML = "";
+    for (const day of days) {
+      const level = heatLevel(day.runs || 0, peak);
+      const cell = document.createElement("span");
+      cell.className = level ? `activity-cell l${level}` : "activity-cell";
+      const [, month, date] = (day.date || "").split("-");
+      cell.title = `${month || ""}/${date || ""}: ${day.runs || 0} runs・${day.records || 0} records`;
+      strip.appendChild(cell);
+    }
+    const s = data.summary || {};
+    strip.setAttribute(
+      "aria-label",
+      `直近${data.window_days || days.length}日: ${s.active_days || 0}日 / ${s.runs || 0} runs / ${s.records || 0} records`,
+    );
+    summary.textContent =
+      `直近${data.window_days || days.length}日 · 活動${s.active_days || 0}日 · ` +
+      `${s.runs || 0} runs · ${s.records || 0} records · ${s.proposals || 0} 提案`;
+    strip.hidden = false;
+    summary.hidden = false;
+  } catch {
+    strip.hidden = true;
+    summary.hidden = true;
+  }
+}
+
+async function makePlanDraft() {
+  let data;
+  try {
+    data = await api(`${API}/brief`);
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  activate(ensureTab("assistant", "main", "アシスタント"));
+  const input = $("#assistant-input");
+  input.value =
+    "次の現状をもとに、次にやる実験の計画を立ててください。\n\n" +
+    "守ること:\n" +
+    "- ここに書かれた数値以外を使わない（測定値・収率・フィット値を作らない）\n" +
+    "- スクリーニング → 最適化の順に、根拠・反復数・受け入れ基準・反例条件・所要時間を含める\n" +
+    "- 既に変動していない因子（distinct = 1）があれば最初に指摘する\n" +
+    "- 出力は Markdown。保存する場合は mi_note を使う\n\n" +
+    "--- brief ---\n" +
+    (data.markdown || "");
+  input.focus();
+  toast("内容を確認して送信してください");
+}
+
+async function loadSideTodo() {
+  const box = $("#side-todo");
+  const list = $("#todo-items");
+  if (!box || !list) return;
+  void loadActivity();
+  list.innerHTML = "";
+  try {
+    const data = await api(`${API}/todo`);
+    setTodoBadge(data.total || 0);
+    const items = data.items || [];
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "side-empty";
+      empty.innerHTML =
+        "<p>やることはありません</p>" +
+        '<p class="dim">提案・失敗したジョブ・取り込みの除外がここに出ます</p>';
+      list.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "side-row todo-row";
+      const severity = ["error", "attention", "info"].includes(item.severity) ? item.severity : "info";
+      row.innerHTML =
+        `<span class="todo-dot ${severity}" aria-hidden="true"></span>` +
+        `<span class="nm">${esc(item.title)}</span>` +
+        `<span class="side-badge">${esc(item.count)}</span>` +
+        `<span class="todo-detail">${esc(item.detail || "")}</span>`;
+      row.addEventListener("click", () => {
+        const pane = item.link && item.link.pane;
+        if (pane === "proposals") activate(ensureTab("proposals", "main", "提案"));
+        else if (pane === "jobs") activate(ensureTab("jobs", "main", "ジョブ"));
+        else if (pane === "run") activate(ensureTab("run", "main", "実行"));
+      });
+      list.appendChild(row);
+    }
+  } catch (err) {
+    list.innerHTML = `<div class="side-empty">読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+async function loadSideProposals() {
+  const box = $("#side-proposals");
+  if (!box) return;
+  box.innerHTML = "";
+  try {
+    const data = await api(`${API}/proposals`);
+    if (!data.length) {
+      box.innerHTML = `<div class="side-empty">提案がありません</div>`;
+      return;
+    }
+    const labels = { proposed: "承認待ち", approved: "承認済み", rejected: "却下" };
+    for (const p of data) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "side-row";
+      row.innerHTML =
+        `<span class="nm">${esc(p.title || p.id)}</span>` +
+        `<span class="meta">${esc(labels[p.status] || p.status)}</span>`;
+      row.addEventListener("click", () => {
+        activate(ensureTab("proposals", "main", "提案"));
+      });
+      box.appendChild(row);
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="side-empty">読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+async function refreshTodoBadge() {
+  try {
+    const data = await api(`${API}/todo`);
+    setTodoBadge(data.total || 0);
+  } catch {
+    /* the badge is an enhancement */
   }
 }
 
@@ -2406,6 +2564,11 @@ async function initEvents() {
       try { data = JSON.parse(ev.data); } catch { return; }
       if (data.kind === "records.collected") toast(`記録を ${data.payload.count} 件追加`);
       if (data.kind === "job.finished") toast(`ジョブ ${data.payload.id}: ${data.payload.status}`);
+      if (data.kind === "records.collected") void loadActivity();
+      if (["job.finished", "job.anomaly", "proposals.generated", "records.collected"].includes(data.kind)) {
+        if (state.side === "todo") void loadSideTodo();
+        else void refreshTodoBadge();
+      }
       handleChatEvent(data);
       handleOpsEvent(data);
     };
@@ -2601,15 +2764,16 @@ async function boot() {
   document.querySelectorAll(".side-switch button").forEach((btn) => {
     btn.addEventListener("click", () => setSideTab(btn.dataset.side));
   });
+  $("#plan-draft-btn").addEventListener("click", () => void makePlanDraft());
   try {
     const saved = localStorage.getItem("mi.side");
-    if (saved && ["sessions", "records", "notes", "files"].includes(saved)) {
+    if (saved && ["todo", "sessions", "proposals", "records", "notes", "files"].includes(saved)) {
       setSideTab(saved);
     } else {
-      setSideTab("sessions");
+      setSideTab("todo");
     }
   } catch {
-    setSideTab("sessions");
+    setSideTab("todo");
   }
 
   /* Assistant pane */

@@ -97,6 +97,35 @@ def test_gear_opens_settings(page):
     assert not pane.is_hidden()
 
 
+def test_todo_sidebar_empty_and_six_entries(page):
+    """A fresh project has six sidebar entries and an empty やること list."""
+    labels = [
+        b.evaluate("el => el.childNodes[0].textContent.trim()")
+        for b in page.locator(".side-switch button").all()
+    ]
+    assert labels == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
+        f"sidebar tabs were {labels!r}"
+    )
+
+    todo = page.locator("#side-todo")
+    _wait_for(lambda: "やることはありません" in todo.inner_text(), timeout=10.0)
+    text = todo.inner_text()
+    assert "やることはありません" in text
+    assert "提案・失敗したジョブ・取り込みの除外がここに出ます" in text
+
+
+def test_todo_pane_has_activity_strip_and_plan_button(page):
+    """The やること pane renders a 30-day activity strip and a plan button."""
+    strip = page.locator("#side-todo #activity-heatmap")
+    assert strip.count() == 1
+    _wait_for(lambda: strip.locator(".activity-cell").count() == 30, timeout=10.0)
+
+    button = page.locator("#side-todo #plan-draft-btn")
+    assert button.count() == 1
+    assert button.get_attribute("type") == "button"
+    assert button.inner_text() == "計画の下書きを作る"
+
+
 def test_job_row_shows_log(page, live_server):
     """A failed job's stderr line and exit code appear in the jobs pane."""
     base_url, project_root, project_name = live_server
@@ -262,11 +291,13 @@ def test_mobile_drawer_and_no_overflow(page, live_server):
 
 
 def test_assistant_pane_and_sidebar_tabs(page, live_server):
-    """The assistant pane has a model select and composer; the sidebar has four tabs."""
+    """The assistant pane has a model select and composer; the sidebar has six tabs."""
     # Sidebar tabs
     side_tabs = page.locator(".side-switch button").all()
-    side_labels = [b.inner_text() for b in side_tabs]
-    assert side_labels == ["セッション", "記録", "ノート", "ファイル"], f"sidebar tabs were {side_labels!r}"
+    side_labels = [b.evaluate("el => el.childNodes[0].textContent.trim()") for b in side_tabs]
+    assert side_labels == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
+        f"sidebar tabs were {side_labels!r}"
+    )
 
     # Open the assistant pane via the home nav
     page.locator(".home-nav-btn").filter(has_text="アシスタント").click()
