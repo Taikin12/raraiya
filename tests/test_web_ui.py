@@ -165,14 +165,13 @@ def test_mobile_drawer_and_no_overflow(page, live_server):
         f"sidebar should be off-screen while closed, got box={box}"
     )
 
-    # Files must NOT be reachable while the drawer is closed.
-    # Switch to the ファイル tab first so the tree is visible.
-    page.locator(".side-switch button[data-side='files']").click()
-    page.wait_for_timeout(100)
-    rows_in_view = page.locator("#tree .row").evaluate_all(
+    # Nothing in the sidebar is reachable while the drawer is closed -- not
+    # even the switch itself, so this must be asserted by geometry, not by
+    # clicking.
+    rows_in_view = page.locator("#sidebar .row").evaluate_all(
         "(els) => els.map(e => e.getBoundingClientRect()).filter(r => r.right > 0 && r.left < window.innerWidth).length"
     )
-    assert rows_in_view == 0, f"{rows_in_view} file rows were reachable while drawer closed"
+    assert rows_in_view == 0, f"{rows_in_view} sidebar rows were reachable while drawer closed"
 
     # --- open the drawer -------------------------------------------------
     page.locator("#mb-menu").click()
@@ -185,6 +184,10 @@ def test_mobile_drawer_and_no_overflow(page, live_server):
     _wait_for(sidebar_reachable, timeout=5.0)
     scrim = page.locator("#scrim")
     assert scrim.is_visible(), "scrim should be visible when drawer is open"
+
+    # Now the switch is on screen; choose ファイル so the tree has rows.
+    page.locator(".side-switch button[data-side='files']").click()
+    page.wait_for_timeout(200)
 
     # Click a file row inside the drawer; the drawer should close afterwards.
     file_row = page.locator("#tree .row").first
