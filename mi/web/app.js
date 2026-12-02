@@ -23,6 +23,18 @@ const state = {
   monitoring: { events: [], unseen: 0 },
   jobsDetailId: null,
   jobsPollTimer: null,
+  side: "sessions",    // current sidebar tab
+  assistant: {
+    connected: false,
+    model: null,
+    session: null,
+    streaming: false,
+    current: null,
+    approvals: new Map(),
+    models: [],
+    sessions: [],
+    atBottom: true,
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -229,7 +241,7 @@ function activate(id) {
   state.active = id;
   if (!id || !id.startsWith("jobs:")) stopJobPoll();
   renderTabs();
-  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring"]) {
+  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring", "assistant"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -248,6 +260,7 @@ function activate(id) {
   if (id.startsWith("jobs:")) void loadJobs();
   if (id.startsWith("run:")) void loadRun();
   if (id.startsWith("settings:")) void loadSettings();
+  if (id.startsWith("assistant:")) void loadAssistant();
   if (id.startsWith("monitoring:")) {
     state.monitoring.unseen = 0;
     renderTabs();
@@ -934,7 +947,7 @@ function handleChatEvent(ev) {
       appendDelta(payload.text || "");
       break;
     case "chat.tool":
-      if (payload.phase === "start") addMsg("tool", `▶ ${payload.name}`);
+      if (payload.phase === "start") addToolCard(payload);
       break;
     case "chat.approval":
       renderApproval(payload);
@@ -942,21 +955,29 @@ function handleChatEvent(ev) {
     case "chat.error":
       addMsg("assistant", payload.message || "エラー", "error");
       break;
+    case "chat.stop":
+      renderStopNotice(payload);
+      break;
     case "chat.done":
     case "chat.agent_end": {
-      chat.streaming = false;
-      chat.current = null;
-      setChatBusy(false);
+      state.assistant.streaming = false;
+      state.assistant.current = null;
+      setAssistantBusy(false);
+      void refreshAssistantState();
       break;
     }
     case "agent.exited":
-      chat.streaming = false;
-      setChatBusy(false);
+      state.assistant.streaming = false;
+      setAssistantBusy(false);
       if (payload.error) addMsg("assistant", payload.error, "error");
-      void refreshChatStatus();
+      void refreshAssistantState();
       break;
     case "agent.started":
-      void refreshChatStatus();
+      void refreshAssistantState();
+      void loadSideSessions();
+      break;
+    case "chat.notice":
+      /* approvals v2 surface via chat.approval; notices are informational */
       break;
   }
 }
@@ -1524,49 +1545,209 @@ function initSettings() {
   initAgentForm();
 }
 
-/* ---------------------------------------------------------------- chat */
+/* ---------------------------------------------------------------- assistant */
 
-const chat = { streaming: false, current: null, approvals: new Map() };
+/* Deliberately minimal Markdown renderer. No external library.
+ * Order: fenced code -> inline code -> headings -> lists -> bold -> links ->
+ * blank-line paragraphs. All text is escaped first; raw HTML never passes. */
+function renderMarkdown(src) {
+  if (!src) return "";
+  const blocks = [];
+  // Fenced code blocks
+  let text = src.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    blocks.push(`<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\x00B${blocks.length - 1}\x00`;
+  });
+  // Escape HTML in remaining text
+  text = esc(text);
+  // Inline code
+  text = text.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
+  // Headings
+  text = text.replace(/^(#{1,6})\s+(.+)$/gm, (_, h, t) => `<h${h.length}>${t}</h${h.length}>`);
+  // Unordered lists
+  text = text.replace(/(^|\n)((?:[-*]\s+.+(?:\n|$))+)/g, (_, pre, block) => {
+    const items = block.trim().split(/\n/).map((l) => `<li>${l.replace(/^[-*]\s+/, "")}</li>`).join("");
+    return `${pre}<ul>${items}</ul>`;
+  });
+  // Ordered lists
+  text = text.replace(/(^|\n)((?:\d+\.\s+.+(?:\n|$))+)/g, (_, pre, block) => {
+    const items = block.trim().split(/\n/).map((l) => `<li>${l.replace(/^\d+\.\s+/, "")}</li>`).join("");
+    return `${pre}<ol>${items}</ol>`;
+  });
+  // Bold
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  // Links (http/https only)
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (_, t, u) => `<a href="${u}" rel="noopener noreferrer" target="_blank">${t}</a>`);
+  // Blank-line paragraphs
+  text = text.split(/\n{2,}/).map((p) => {
+    const trimmed = p.trim();
+    if (!trimmed) return "";
+    if (/^<(h[1-6]|ul|ol|pre|blockquote)/.test(trimmed)) return trimmed;
+    return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
+  }).join("\n");
+  // Restore code blocks
+  text = text.replace(/\x00B(\d+)\x00/g, (_, i) => blocks[Number(i)]);
+  return text;
+}
+
+function fmtRelativeTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return "たった今";
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 時間前`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} 日前`;
+  return d.toLocaleDateString("ja-JP");
+}
 
 function addMsg(role, text, cls = "") {
   const div = document.createElement("div");
   div.className = `msg ${role} ${cls}`;
   const who = role === "user" ? "あなた" : role === "tool" ? "ツール" : "アシスタント";
-  div.innerHTML = `<div class="who">${who}</div><div class="body">${esc(text)}</div>`;
-  $("#chat-log").appendChild(div);
-  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  const body = document.createElement("div");
+  body.className = "body";
+  if (role === "assistant" && text) {
+    body.innerHTML = renderMarkdown(text);
+  } else {
+    body.textContent = text;
+  }
+  div.innerHTML = `<div class="who">${who}</div>`;
+  div.appendChild(body);
+  appendToLog(div);
   return div;
 }
 
 function appendDelta(text) {
-  if (!chat.current) chat.current = addMsg("assistant", "");
-  const body = chat.current.querySelector(".body");
+  if (!state.assistant.current) state.assistant.current = addMsg("assistant", "");
+  const body = state.assistant.current.querySelector(".body");
   body.textContent += text;
-  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  maybeScrollLog();
 }
 
-async function sendChat(text) {
+function addToolCard(payload) {
+  const details = document.createElement("details");
+  details.className = "tool-card";
+  const summary = document.createElement("summary");
+  summary.textContent = payload.name || "ツール";
+  details.appendChild(summary);
+  const body = document.createElement("div");
+  body.className = "tool-card-body";
+  if (payload.arguments) {
+    try {
+      body.textContent = JSON.stringify(payload.arguments, null, 2);
+    } catch {
+      body.textContent = String(payload.arguments);
+    }
+  } else {
+    body.textContent = "（引数なし）";
+  }
+  details.appendChild(body);
+  details.dataset.toolId = payload.id || "";
+  appendToLog(details);
+  return details;
+}
+
+function renderStopNotice(payload) {
+  const reason = payload.reason || "";
+  const error = payload.error || "";
+  const div = document.createElement("div");
+  div.className = "notice-card";
+  if (reason === "length") {
+    div.textContent = "出力上限に達しました";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = "続きを要求";
+    btn.addEventListener("click", () => {
+      void sendAssistant("続きを書いてください");
+    });
+    div.appendChild(btn);
+  } else if (reason === "aborted") {
+    div.textContent = "中断しました";
+  } else if (reason === "error" || error) {
+    div.classList.add("error");
+    div.textContent = error || "エラーで停止しました";
+    if (/api[_\s-]?key|auth/i.test(error || "")) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "設定を開く";
+      btn.addEventListener("click", () => {
+        activate(ensureTab("settings", "main", "設定"));
+      });
+      div.appendChild(btn);
+    }
+  } else {
+    div.textContent = "応答完了";
+  }
+  appendToLog(div);
+}
+
+function appendToLog(el) {
+  const log = $("#assistant-log");
+  log.appendChild(el);
+  maybeScrollLog();
+}
+
+function maybeScrollLog() {
+  const log = $("#assistant-log");
+  if (!log) return;
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  state.assistant.atBottom = nearBottom;
+  if (nearBottom) {
+    log.scrollTop = log.scrollHeight;
+    $("#assistant-jump").hidden = true;
+  } else {
+    $("#assistant-jump").hidden = false;
+  }
+}
+
+async function sendAssistant(text) {
   addMsg("user", text);
-  chat.current = null;
-  chat.streaming = true;
-  setChatBusy(true);
+  state.assistant.current = null;
+  state.assistant.streaming = true;
+  setAssistantBusy(true);
   try {
     const data = await api(`${API}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(scope({ message: text })),
     });
-    if (data.error) addMsg("assistant", data.error, "error");
+    if (data.error) {
+      const div = document.createElement("div");
+      div.className = "notice-card error";
+      div.textContent = data.error;
+      if (/api[_\s-]?key|auth/i.test(data.error)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn";
+        btn.textContent = "設定を開く";
+        btn.addEventListener("click", () => {
+          activate(ensureTab("settings", "main", "設定"));
+        });
+        div.appendChild(btn);
+      }
+      appendToLog(div);
+    }
   } catch (err) {
-    addMsg("assistant", err.message, "error");
-    setChatBusy(false);
+    const div = document.createElement("div");
+    div.className = "notice-card error";
+    div.textContent = err.message;
+    appendToLog(div);
+    setAssistantBusy(false);
   }
 }
 
-function setChatBusy(busy) {
-  $("#chat-input").disabled = false;
-  $("#chat-send").textContent = busy ? "実行中…" : "送信";
-  $("#chat-abort").hidden = !busy;
+function setAssistantBusy(busy) {
+  const input = $("#assistant-input");
+  if (input) input.disabled = false;
+  const send = $("#assistant-send");
+  if (send) send.textContent = busy ? "実行中…" : "送信";
+  const abort = $("#assistant-abort");
+  if (abort) abort.hidden = !busy;
 }
 
 function renderApproval(ev) {
@@ -1586,20 +1767,19 @@ function renderApproval(ev) {
       ${ev.message ? `<div class="approval-message">${esc(ev.message)}</div>` : ""}
       ${options}
     </div>`;
-  $("#chat-log").appendChild(card);
-  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
-  chat.approvals.set(ev.id, card);
+  appendToLog(card);
+  state.assistant.approvals.set(ev.id, card);
 }
 
 async function answerApproval(id, payload) {
-  const card = chat.approvals.get(id);
+  const card = state.assistant.approvals.get(id);
   if (card) {
     card.querySelectorAll("button").forEach((b) => (b.disabled = true));
     const note = document.createElement("div");
     note.className = "dim small";
     note.textContent = payload.confirmed === false ? "拒否しました" : payload.value ?? "回答しました";
     card.querySelector(".body").appendChild(note);
-    chat.approvals.delete(id);
+    state.assistant.approvals.delete(id);
   }
   try {
     await api(`${API}/chat/answer`, {
@@ -1612,15 +1792,301 @@ async function answerApproval(id, payload) {
   }
 }
 
-async function refreshChatStatus() {
+async function refreshAssistantState() {
   try {
-    const status = await api(`${API}/chat`);
-    const badge = $("#chat-model");
-    badge.textContent = status.connected ? "Pi 接続中" : "未接続";
-    badge.dataset.on = String(status.connected);
-    badge.title = status.connected ? status.command : "mi serve --agent 'pi --mode rpc'";
+    const st = await api(`${API}/chat/state`);
+    state.assistant.connected = st.connected;
+    state.assistant.model = st.model;
+    state.assistant.session = st.session;
+    state.assistant.streaming = st.streaming;
+    renderAssistantHeader(st);
+    if (st.messages && st.messages.length) {
+      renderTranscript(st.messages);
+    }
   } catch {
-    /* status is cosmetic */
+    /* state is cosmetic */
+  }
+}
+
+function renderAssistantHeader(st) {
+  const status = $("#assistant-status");
+  if (status) {
+    status.textContent = st.connected ? "接続中" : "未接続";
+    status.dataset.on = String(st.connected);
+  }
+  const nameInput = $("#assistant-session-name");
+  if (nameInput && st.session) {
+    nameInput.value = st.session.name || st.session.id || "";
+    nameInput.placeholder = st.session.id ? `セッション ${st.session.id.slice(0, 8)}` : "セッション名";
+  }
+  const stats = $("#assistant-stats");
+  if (stats && st.stats) {
+    const s = st.stats;
+    const parts = [];
+    if (s.tokens?.total) parts.push(`${s.tokens.total} tok`);
+    if (s.cost != null) parts.push(`$${Number(s.cost).toFixed(3)}`);
+    if (s.contextUsage?.percent != null) parts.push(`文脈 ${Math.round(s.contextUsage.percent)}%`);
+    stats.textContent = parts.join(" · ");
+  }
+  const modelSel = $("#assistant-model");
+  if (modelSel && state.assistant.models.length) {
+    const current = st.model ? `${st.model.provider}/${st.model.id}` : "";
+    modelSel.innerHTML = state.assistant.models.map((m) => {
+      const val = `${m.provider}/${m.id}`;
+      const label = m.name || m.id;
+      return `<option value="${esc(val)}"${val === current ? " selected" : ""}>${esc(label)}</option>`;
+    }).join("");
+    if (!current) modelSel.value = "";
+  }
+}
+
+async function loadAssistantModels() {
+  try {
+    const data = await api(`${API}/chat/models`);
+    state.assistant.models = data.models || [];
+  } catch {
+    state.assistant.models = [];
+  }
+}
+
+async function loadAssistantTranscript() {
+  try {
+    const data = await api(`${API}/chat/messages`);
+    renderTranscript(data.messages || []);
+  } catch {
+    /* transcript is cosmetic */
+  }
+}
+
+function renderTranscript(messages) {
+  const log = $("#assistant-log");
+  log.innerHTML = "";
+  state.assistant.approvals.clear();
+  for (const m of messages) {
+    if (m.role === "user") {
+      addMsg("user", m.text || "");
+    } else if (m.role === "assistant") {
+      if (m.text) addMsg("assistant", m.text);
+      if (m.toolCalls?.length) {
+        for (const tc of m.toolCalls) {
+          const card = addToolCard({ name: tc.name, arguments: tc.arguments, id: tc.id });
+          card.dataset.toolId = tc.id || "";
+        }
+      }
+      if (m.stopReason) {
+        renderStopNotice({ reason: m.stopReason });
+      }
+    } else if (m.role === "toolResult") {
+      // Attach to the preceding tool card if possible
+      const tr = m.toolResult;
+      if (tr) {
+        const cards = log.querySelectorAll(".tool-card");
+        let attached = false;
+        for (let i = cards.length - 1; i >= 0; i--) {
+          const c = cards[i];
+          const body = c.querySelector(".tool-card-body");
+          if (body && !c.querySelector(".tool-card-result")) {
+            const res = document.createElement("div");
+            res.className = "tool-card-result" + (tr.isError ? " tool-card-error" : "");
+            res.textContent = tr.text || "";
+            body.appendChild(res);
+            attached = true;
+            break;
+          }
+        }
+        if (!attached) {
+          const div = document.createElement("div");
+          div.className = "msg tool";
+          div.innerHTML = `<div class="who">${esc(tr.name || "ツール結果")}</div>`;
+          const body = document.createElement("div");
+          body.className = "body";
+          body.textContent = tr.text || "";
+          if (tr.isError) body.classList.add("tool-card-error");
+          div.appendChild(body);
+          appendToLog(div);
+        }
+      }
+    }
+  }
+  state.assistant.atBottom = true;
+  log.scrollTop = log.scrollHeight;
+}
+
+async function loadAssistant() {
+  await loadAssistantModels();
+  await refreshAssistantState();
+  await loadAssistantTranscript();
+}
+
+/* ---------------------------------------------------------------- sidebar */
+
+function setSideTab(name) {
+  state.side = name;
+  try { localStorage.setItem("mi.side", name); } catch { /* ignore */ }
+  document.querySelectorAll(".side-switch button").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.dataset.side === name));
+  });
+  for (const key of ["sessions", "records", "notes", "files"]) {
+    const el = $(`#side-${key}`);
+    if (el) el.hidden = key !== name;
+  }
+  if (name === "sessions") void loadSideSessions();
+  else if (name === "records") void loadSideRecords();
+  else if (name === "notes") void loadSideNotes();
+}
+
+async function loadSideSessions() {
+  const box = $("#side-sessions");
+  if (!box) return;
+  box.innerHTML = "";
+  const newBtn = document.createElement("button");
+  newBtn.type = "button";
+  newBtn.className = "side-new";
+  newBtn.textContent = "＋ 新しいセッション";
+  newBtn.addEventListener("click", async () => {
+    try {
+      await api(`${API}/chat/new`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      await loadSideSessions();
+      await refreshAssistantState();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  box.appendChild(newBtn);
+  try {
+    const data = await api(`${API}/chat/sessions`);
+    state.assistant.sessions = data.sessions || [];
+    const current = data.current || "";
+    if (!state.assistant.connected && !state.assistant.sessions.length) {
+      const empty = document.createElement("div");
+      empty.className = "side-empty";
+      empty.textContent = "エージェント未接続";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "設定";
+      btn.addEventListener("click", () => {
+        activate(ensureTab("settings", "main", "設定"));
+      });
+      empty.appendChild(document.createElement("br"));
+      empty.appendChild(btn);
+      box.appendChild(empty);
+      return;
+    }
+    if (!state.assistant.sessions.length) {
+      const empty = document.createElement("div");
+      empty.className = "side-empty";
+      empty.textContent = "セッションがありません";
+      box.appendChild(empty);
+      return;
+    }
+    for (const s of state.assistant.sessions) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "side-row";
+      if (s.path === current) row.setAttribute("aria-current", "true");
+      const name = s.name || s.id?.slice(0, 8) || "セッション";
+      row.innerHTML =
+        `<span class="nm">${esc(name)}</span>` +
+        `<span class="meta">${esc(fmtRelativeTime(s.updated_at))}</span>` +
+        `<span class="x" title="削除" aria-label="削除">✕</span>`;
+      row.addEventListener("click", async (ev) => {
+        if (ev.target.closest(".x")) {
+          ev.stopPropagation();
+          if (!confirm("このセッションを削除しますか?")) return;
+          try {
+            await api(`${API}/chat/session/delete`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: s.path }),
+            });
+            await loadSideSessions();
+          } catch (err) {
+            toast(err.message);
+          }
+          return;
+        }
+        try {
+          await api(`${API}/chat/switch`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: s.path }),
+          });
+          activate(ensureTab("assistant", "main", "アシスタント"));
+          await refreshAssistantState();
+          await loadSideSessions();
+        } catch (err) {
+          toast(err.message);
+        }
+      });
+      box.appendChild(row);
+    }
+  } catch (err) {
+    const empty = document.createElement("div");
+    empty.className = "side-empty";
+    empty.textContent = `読み込めません: ${err.message}`;
+    box.appendChild(empty);
+  }
+}
+
+async function loadSideRecords() {
+  const box = $("#side-records");
+  if (!box) return;
+  box.innerHTML = "";
+  try {
+    const data = await api(`${API}/overview`);
+    const recent = data.recent_records || [];
+    if (!recent.length) {
+      box.innerHTML = `<div class="side-empty">記録がありません</div>`;
+      return;
+    }
+    for (const r of recent) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "side-row";
+      row.innerHTML =
+        `<span class="nm">${esc(r.stage || r.record)}</span>` +
+        `<span class="meta">${esc(r.record?.slice(0, 8) || "")}</span>`;
+      row.addEventListener("click", () => {
+        state.selected = r.record;
+        activate(ensureTab("records", "main", "記録"));
+      });
+      box.appendChild(row);
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="side-empty">読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+async function loadSideNotes() {
+  const box = $("#side-notes");
+  if (!box) return;
+  box.innerHTML = "";
+  try {
+    const data = await api(`${API}/notes`);
+    if (!data.length) {
+      box.innerHTML = `<div class="side-empty">ノートがありません</div>`;
+      return;
+    }
+    for (const n of data) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "side-row";
+      row.innerHTML =
+        `<span class="nm">${esc(n.title || n.id)}</span>` +
+        `<span class="meta">${esc(n.author || "")}</span>`;
+      row.addEventListener("click", () => {
+        activate(ensureTab("notes", "main", "ノート"));
+        // The notes pane will load and we select this note
+        setTimeout(() => {
+          const item = $(`#note-items [data-note="${CSS.escape(n.id)}"]`);
+          if (item) item.click();
+        }, 50);
+      });
+      box.appendChild(row);
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="side-empty">読み込めません: ${esc(err.message)}</div>`;
   }
 }
 
@@ -1930,9 +2396,11 @@ function initTabsNav() {
   activate(tabId(state.tabs[0]));
 }
 
-function initEvents() {
+async function initEvents() {
   try {
-    const es = new EventSource(withProject(`${API}/events`));
+    const last = await api(`${API}/events/last-id`);
+    const lastId = last.last_id || 0;
+    const es = new EventSource(withProject(`${API}/events?last_id=${lastId}`));
     es.onmessage = (ev) => {
       let data;
       try { data = JSON.parse(ev.data); } catch { return; }
@@ -2024,7 +2492,7 @@ async function boot() {
     const go = ev.target.closest("[data-goto]");
     if (go) {
       const kind = go.dataset.goto;
-      const titles = { records: "記録", notes: "ノート", proposals: "提案", jobs: "ジョブ", run: "実行", monitoring: "監視" };
+      const titles = { assistant: "アシスタント", records: "記録", notes: "ノート", proposals: "提案", jobs: "ジョブ", run: "実行", monitoring: "監視" };
       activate(ensureTab(kind, "main", titles[kind] || kind));
     }
   });
@@ -2129,39 +2597,110 @@ async function boot() {
     if (b) void removeWorkspaceMember(b.dataset.wsRemove).catch((err) => toast(err.message));
   });
 
-  $("#chat-log").addEventListener("click", (ev) => {
+  /* Sidebar switch */
+  document.querySelectorAll(".side-switch button").forEach((btn) => {
+    btn.addEventListener("click", () => setSideTab(btn.dataset.side));
+  });
+  try {
+    const saved = localStorage.getItem("mi.side");
+    if (saved && ["sessions", "records", "notes", "files"].includes(saved)) {
+      setSideTab(saved);
+    } else {
+      setSideTab("sessions");
+    }
+  } catch {
+    setSideTab("sessions");
+  }
+
+  /* Assistant pane */
+  $("#assistant-log").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-approve]");
     if (!b) return;
     const id = b.dataset.approve;
     if ("value" in b.dataset) void answerApproval(id, { id, value: b.dataset.value });
     else void answerApproval(id, { id, confirmed: b.dataset.confirm === "true" });
   });
-  $("#chat-abort").addEventListener("click", () => {
+  $("#assistant-log").addEventListener("scroll", () => {
+    const log = $("#assistant-log");
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    state.assistant.atBottom = nearBottom;
+    if (nearBottom) $("#assistant-jump").hidden = true;
+  });
+  $("#assistant-jump").addEventListener("click", () => {
+    const log = $("#assistant-log");
+    log.scrollTop = log.scrollHeight;
+    $("#assistant-jump").hidden = true;
+    state.assistant.atBottom = true;
+  });
+  $("#assistant-abort").addEventListener("click", () => {
     void api(`${API}/chat/abort`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
       .catch((e) => toast(e.message));
   });
-
-  $("#chat-form").addEventListener("submit", (ev) => {
+  $("#assistant-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const text = $("#chat-input").value.trim();
+    const text = $("#assistant-input").value.trim();
     if (!text) return;
-    $("#chat-input").value = "";
-    void sendChat(text);
+    $("#assistant-input").value = "";
+    void sendAssistant(text);
   });
-  $("#chat-input").addEventListener("keydown", (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+  $("#assistant-input").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
-      $("#chat-form").requestSubmit();
+      $("#assistant-form").requestSubmit();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      $("#assistant-form").requestSubmit();
     }
+  });
+  $("#assistant-model").addEventListener("change", async () => {
+    const val = $("#assistant-model").value;
+    if (!val) return;
+    const [provider, ...rest] = val.split("/");
+    const modelId = rest.join("/");
+    try {
+      await api(`${API}/chat/model`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, modelId }),
+      });
+      await refreshAssistantState();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  const sessionNameInput = $("#assistant-session-name");
+  const commitSessionName = async () => {
+    const name = sessionNameInput.value.trim();
+    try {
+      await api(`${API}/chat/session/name`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      await loadSideSessions();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  sessionNameInput.addEventListener("blur", commitSessionName);
+  sessionNameInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      sessionNameInput.blur();
+    }
+  });
+  $("#assistant-settings").addEventListener("click", () => {
+    activate(ensureTab("settings", "main", "設定"));
   });
 
   initSettings();
-  void refreshChatStatus();
+  void refreshAssistantState();
+  void loadSideSessions();
   try {
     await loadProject("");
     await loadTree();
     initTabsNav();
-    initEvents();
+    await initEvents();
   } catch (err) {
     $("#status-line").textContent = `読み込み失敗: ${err.message}`;
   }

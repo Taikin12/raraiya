@@ -66,13 +66,13 @@ def test_starts_with_one_tab(page):
 
 
 def test_home_nav_opens_every_pane(page):
-    """The six home-nav buttons exist with the right labels and open panes."""
-    expected = ["記録", "ノート", "提案", "ジョブ", "実行", "監視"]
+    """The seven home-nav buttons exist with the right labels and open panes."""
+    expected = ["アシスタント", "記録", "ノート", "提案", "ジョブ", "実行", "監視"]
     buttons = page.locator(".home-nav-btn").all()
     labels = [b.inner_text() for b in buttons]
     assert labels == expected, f"labels were {labels!r}"
 
-    pane_ids = ["records", "notes", "proposals", "jobs", "run", "monitoring"]
+    pane_ids = ["assistant", "records", "notes", "proposals", "jobs", "run", "monitoring"]
     for label, name in zip(expected, pane_ids):
         # Each click hides the home pane, so re-activate the ホーム tab first.
         page.locator("#tabs .tab").filter(has_text="ホーム").click()
@@ -166,6 +166,9 @@ def test_mobile_drawer_and_no_overflow(page, live_server):
     )
 
     # Files must NOT be reachable while the drawer is closed.
+    # Switch to the ファイル tab first so the tree is visible.
+    page.locator(".side-switch button[data-side='files']").click()
+    page.wait_for_timeout(100)
     rows_in_view = page.locator("#tree .row").evaluate_all(
         "(els) => els.map(e => e.getBoundingClientRect()).filter(r => r.right > 0 && r.left < window.innerWidth).length"
     )
@@ -253,3 +256,32 @@ def test_mobile_drawer_and_no_overflow(page, live_server):
     x, pos = desktop_sidebar()
     assert x == 0, f"with transitions disabled the sidebar sits at x={x}"
     assert pos == "static", f"with transitions disabled position is {pos!r}"
+
+
+def test_assistant_pane_and_sidebar_tabs(page, live_server):
+    """The assistant pane has a model select and composer; the sidebar has four tabs."""
+    # Sidebar tabs
+    side_tabs = page.locator(".side-switch button").all()
+    side_labels = [b.inner_text() for b in side_tabs]
+    assert side_labels == ["セッション", "記録", "ノート", "ファイル"], f"sidebar tabs were {side_labels!r}"
+
+    # Open the assistant pane via the home nav
+    page.locator(".home-nav-btn").filter(has_text="アシスタント").click()
+    pane = page.locator("#pane-assistant")
+    _wait_for(lambda: not pane.is_hidden(), timeout=5.0)
+
+    # Model select and composer exist
+    model_select = page.locator("#assistant-model")
+    assert model_select.count() == 1
+    composer = page.locator("#assistant-input")
+    assert composer.count() == 1
+    send_btn = page.locator("#assistant-send")
+    assert send_btn.count() == 1
+
+    # With no agent attached, the sessions list shows "エージェント未接続"
+    page.locator(".side-switch button[data-side='sessions']").click()
+    sessions = page.locator("#side-sessions")
+    _wait_for(lambda: "エージェント未接続" in sessions.inner_text() or sessions.locator(".side-row").count() > 0, timeout=5.0)
+    # In a fresh scaffold with no agent, we expect the disconnected message
+    text = sessions.inner_text()
+    assert "エージェント未接続" in text or "セッションがありません" in text, f"sessions text was {text!r}"

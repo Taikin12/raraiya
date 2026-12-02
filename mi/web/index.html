@@ -15,7 +15,7 @@
 <div class="workbench">
 
   <!-- ---------------------------------------------------------- left -->
-  <aside class="sidebar" id="sidebar" aria-label="ファイル">
+  <aside class="sidebar" id="sidebar" aria-label="ナビゲータ">
     <div class="side-head">
       <button class="ws-btn" id="ws-btn" type="button" aria-haspopup="dialog" aria-expanded="false">
         <span class="brand">Raraiya</span>
@@ -26,7 +26,20 @@
     <div class="side-sub">
       <select id="project" aria-label="プロジェクト"></select>
     </div>
-    <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
+    <nav class="side-switch" role="tablist" aria-label="サイドバー">
+      <button type="button" role="tab" data-side="sessions" aria-selected="true">セッション</button>
+      <button type="button" role="tab" data-side="records" aria-selected="false">記録</button>
+      <button type="button" role="tab" data-side="notes" aria-selected="false">ノート</button>
+      <button type="button" role="tab" data-side="files" aria-selected="false">ファイル</button>
+    </nav>
+    <div class="side-body">
+      <div id="side-sessions" class="side-list" role="tabpanel" aria-label="セッション一覧"></div>
+      <div id="side-records" class="side-list" role="tabpanel" aria-label="記録一覧" hidden></div>
+      <div id="side-notes" class="side-list" role="tabpanel" aria-label="ノート一覧" hidden></div>
+      <div id="side-files" class="side-list" role="tabpanel" aria-label="ファイルツリー" hidden>
+        <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
+      </div>
+    </div>
     <div class="side-foot">
       <span id="actor" class="actor" title="操作している人"></span>
       <span id="status-line">…</span>
@@ -54,6 +67,7 @@
         <div class="home-stats" id="home-stats"></div>
 
         <nav class="home-nav" aria-label="画面">
+          <button type="button" class="home-nav-btn" data-goto="assistant">アシスタント</button>
           <button type="button" class="home-nav-btn" data-goto="records">記録</button>
           <button type="button" class="home-nav-btn" data-goto="notes">ノート</button>
           <button type="button" class="home-nav-btn" data-goto="proposals">提案</button>
@@ -377,24 +391,38 @@
       </div>
       <ul class="ops-list" id="ops-list" aria-live="polite"></ul>
     </div>
+
+    <!-- assistant -->
+    <div class="pane assistant-pane" id="pane-assistant" hidden>
+      <div class="assistant-head">
+        <div class="assistant-head-row">
+          <label class="assistant-model-wrap">
+            <span class="dim small">モデル</span>
+            <select id="assistant-model" aria-label="モデル"></select>
+          </label>
+          <span class="assistant-status" id="assistant-status" aria-live="polite">未接続</span>
+          <button type="button" class="link-btn" id="assistant-settings" aria-label="設定を開く">⚙</button>
+        </div>
+        <div class="assistant-head-row">
+          <input id="assistant-session-name" class="assistant-session-name" aria-label="セッション名" placeholder="セッション名" />
+          <span class="assistant-stats dim small" id="assistant-stats"></span>
+        </div>
+      </div>
+      <div class="assistant-log" id="assistant-log" aria-live="polite"></div>
+      <div class="assistant-bottom">
+        <button type="button" class="assistant-jump btn" id="assistant-jump" hidden>最新へ ↓</button>
+        <form class="assistant-composer" id="assistant-form">
+          <textarea id="assistant-input" rows="2" placeholder="何をしますか（例: NiFe の dG_OH を見せて）"></textarea>
+          <div class="assistant-actions">
+            <button type="button" class="btn" id="assistant-abort" hidden>中断</button>
+            <button type="submit" class="btn primary" id="assistant-send">送信</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </main>
 
-  <!-- ---------------------------------------------------------- right -->
   <div class="scrim" id="scrim" hidden></div>
-  <aside class="chat" id="chat" aria-label="AI アシスタント">
-    <div class="chat-head">
-      <span>アシスタント</span>
-      <span class="chat-badge" id="chat-model" data-on="false">未接続</span>
-    </div>
-    <div class="chat-log" id="chat-log" aria-live="polite"></div>
-    <form class="chat-form" id="chat-form">
-      <textarea id="chat-input" rows="2" placeholder="何をしますか（例: NiFe の dG_OH を見せて）"></textarea>
-      <div class="chat-actions">
-        <button type="button" class="btn" id="chat-abort" hidden>中断</button>
-        <button type="submit" class="btn primary" id="chat-send">送信</button>
-      </div>
-    </form>
-  </aside>
 </div>
 
 <dialog id="ws-dialog" class="dialog" aria-labelledby="ws-title">
