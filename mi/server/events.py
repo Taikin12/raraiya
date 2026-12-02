@@ -102,6 +102,21 @@ class Subscription:
             raise StopIteration from None
         return event
 
+    def get(self, timeout: float | None = None) -> Event | None:
+        """Block for up to ``timeout`` seconds; return None on timeout or close.
+
+        Unlike ``__next__`` this does not raise StopIteration on timeout, so
+        callers (the SSE heartbeat loop) can distinguish "no event yet" from
+        "the subscription is closed".
+        """
+        try:
+            event = self._channel.get(timeout=timeout)
+        except queue.Empty:
+            return None
+        if event is None:  # closed
+            return None
+        return event
+
     def close(self) -> None:
         self._bus._remove(self._channel)
         try:

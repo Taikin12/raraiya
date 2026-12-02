@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -513,3 +514,216 @@ def test_agent_round_trip(server, isolated_config):
     assert data["config"]["kind"] == "local"
     assert data["config"]["model"] == "llama3"
     assert data["config"]["base_url"] == "http://127.0.0.1:8080/v1"
+
+
+# ---------------------------------------------------------------- chat endpoints
+
+
+def test_chat_state_returns_disconnected_when_no_agent(server):
+    client, _app, _tmp = server
+    data = client.get("/api/chat/state")
+    assert data["connected"] is False
+    assert data["model"] is None
+    assert data["session"] is None
+    assert data["messages"] == []
+    assert data["stats"] == {}
+
+
+def test_chat_messages_returns_empty_when_no_agent(server):
+    client, _app, _tmp = server
+    data = client.get("/api/chat/messages")
+    assert data["messages"] == []
+
+
+def test_chat_models_returns_empty_when_no_agent(server):
+    client, _app, _tmp = server
+    data = client.get("/api/chat/models")
+    assert data["models"] == []
+
+
+def test_chat_sessions_returns_empty_when_no_agent(server):
+    client, _app, _tmp = server
+    data = client.get("/api/chat/sessions")
+    assert data["sessions"] == []
+    assert data["current"] == ""
+
+
+def test_chat_post_returns_409_when_no_agent(server):
+    client, _app, _tmp = server
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/chat/new")
+    assert exc.value.status == 409
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/chat/switch", {"path": "/tmp/x.jsonl"})
+    assert exc.value.status == 409
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/chat/model", {"provider": "p", "modelId": "m"})
+    assert exc.value.status == 409
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/chat/session/name", {"name": "x"})
+    assert exc.value.status == 409
+
+
+@pytest.fixture()
+def server_with_agent(tmp_path, monkeypatch):
+    """A server with a fake Pi agent attached."""
+    from http.server import ThreadingHTTPServer
+    from mi.server.agent import RpcAgent
+
+    scaffold.create(tmp_path / "one", "one")
+    app = App(roots=[tmp_path], allow_write=True, actor="tester")
+    # Point PI_CODING_AGENT_DIR at a tmp directory so session listing works.
+    pi_dir = tmp_path / "pi-agent"
+    pi_dir.mkdir()
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_dir))
+    fake = Path(__file__).resolve().parent / "fixtures" / "fake_pi.py"
+    command = f"{sys.executable} {fake}"
+    agent = RpcAgent(command, tmp_path, bus=app.bus, timeout=10)
+    app.agent = agent
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Client(f"http://127.0.0.1:{port}"), app, tmp_path, pi_dir
+    finally:
+        httpd.shutdown()
+        app.queue.stop()
+        agent.close()
+        httpd.server_close()
+
+
+def test_chat_state_with_agent(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.get("/api/chat/state")
+    assert data["connected"] is True
+    assert data["model"]["id"] == "fake-model-1"
+    assert data["session"]["id"] == "fake-session-id"
+    assert len(data["messages"]) == 2
+    assert data["stats"]["tokens"]["total"] == 150
+
+
+def test_chat_messages_normalization(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.get("/api/chat/messages")
+    msgs = data["messages"]
+    assert len(msgs) == 2
+    # First message: user with text block content.
+    assert msgs[0]["role"] == "user"
+    assert msgs[0]["text"] == "hello"
+    assert msgs[0]["toolCalls"] == []
+    assert msgs[0]["toolResult"] is None
+    # Second message: assistant with stopReason "length".
+    assert msgs[1]["role"] == "assistant"
+    assert msgs[1]["text"] == "echo: hello"
+    assert msgs[1]["stopReason"] == "length"
+
+
+def test_chat_models_with_agent(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.get("/api/chat/models")
+    assert len(data["models"]) == 2
+    assert data["models"][0]["id"] == "fake-model-1"
+    assert data["models"][0]["contextWindow"] == 128000
+
+
+def test_chat_set_model_with_agent(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.post("/api/chat/model", {"provider": "fake-provider", "modelId": "fake-model-2"})
+    assert data["model"]["id"] == "fake-model-2"
+
+
+def test_chat_new_session_with_agent(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.post("/api/chat/new")
+    assert data["ok"] is True
+
+
+def test_chat_set_session_name_with_agent(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    data = client.post("/api/chat/session/name", {"name": "my-session"})
+    assert data["ok"] is True
+
+
+def test_chat_sessions_lists_files(server_with_agent):
+    client, _app, _tmp, pi_dir = server_with_agent
+    # Create a fake session file under the agent's session dir.
+    import json as _json
+    cwd = _tmp
+    slug = "--" + str(cwd).lstrip("/").replace("/", "-") + "--"
+    sess_dir = pi_dir / "sessions" / slug
+    sess_dir.mkdir(parents=True)
+    sess_file = sess_dir / "2024-01-01T00-00-00_uuid-123.jsonl"
+    header = {"type": "session", "version": 3, "id": "uuid-123",
+              "timestamp": "2024-01-01T00:00:00Z", "cwd": str(cwd)}
+    sess_file.write_text(_json.dumps(header) + "\n")
+    data = client.get("/api/chat/sessions")
+    assert len(data["sessions"]) == 1
+    assert data["sessions"][0]["id"] == "uuid-123"
+    assert data["sessions"][0]["bytes"] > 0
+
+
+def test_chat_session_delete_refuses_escape(server_with_agent):
+    client, _app, _tmp, _pi = server_with_agent
+    with pytest.raises(ServerError) as exc:
+        client.post("/api/chat/session/delete", {"path": "/etc/passwd"})
+    assert exc.value.status == 400
+
+
+def test_chat_session_delete_removes_file(server_with_agent):
+    client, _app, _tmp, pi_dir = server_with_agent
+    import json as _json
+    cwd = _tmp
+    slug = "--" + str(cwd).lstrip("/").replace("/", "-") + "--"
+    sess_dir = pi_dir / "sessions" / slug
+    sess_dir.mkdir(parents=True)
+    sess_file = sess_dir / "2024-01-01T00-00-00_uuid-456.jsonl"
+    header = {"type": "session", "version": 3, "id": "uuid-456",
+              "timestamp": "2024-01-01T00:00:00Z", "cwd": str(cwd)}
+    sess_file.write_text(_json.dumps(header) + "\n")
+    assert sess_file.is_file()
+    data = client.post("/api/chat/session/delete", {"path": str(sess_file)})
+    assert data["ok"] is True
+    assert not sess_file.is_file()
+
+
+def test_message_normalization_string_content():
+    """A string content field is valid and should be extracted as text."""
+    from mi.server.http import _normalize_message
+    msg = {"role": "user", "content": "plain text"}
+    result = _normalize_message(msg)
+    assert result["text"] == "plain text"
+    assert result["role"] == "user"
+
+
+def test_message_normalization_text_blocks():
+    """An array of text blocks should be concatenated."""
+    from mi.server.http import _normalize_message
+    msg = {"role": "assistant", "content": [
+        {"type": "text", "text": "part 1 "},
+        {"type": "text", "text": "part 2"},
+    ]}
+    result = _normalize_message(msg)
+    assert result["text"] == "part 1 part 2"
+
+
+def test_message_normalization_tool_call_and_result():
+    """A toolCall block and a toolResult message should be extracted."""
+    from mi.server.http import _normalize_message
+    # Assistant message with a tool call.
+    msg1 = {"role": "assistant", "content": [
+        {"type": "text", "text": "Let me check."},
+        {"type": "toolCall", "name": "bash", "arguments": {"cmd": "ls"}, "id": "tc-1"},
+    ]}
+    r1 = _normalize_message(msg1)
+    assert r1["text"] == "Let me check."
+    assert len(r1["toolCalls"]) == 1
+    assert r1["toolCalls"][0]["name"] == "bash"
+    assert r1["toolCalls"][0]["id"] == "tc-1"
+    # Tool result message.
+    msg2 = {"role": "toolResult", "toolName": "bash", "toolCallId": "tc-1",
+            "content": [{"type": "text", "text": "file1\nfile2"}], "isError": False}
+    r2 = _normalize_message(msg2)
+    assert r2["toolResult"]["name"] == "bash"
+    assert r2["toolResult"]["text"] == "file1\nfile2"
+    assert r2["toolResult"]["isError"] is False

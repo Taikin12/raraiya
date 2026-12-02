@@ -557,6 +557,145 @@ class App:
             return {"error": "no agent attached"}
         return self.agent.abort()
 
+    # -------------------------------------------------- chat: state / sessions / models
+
+    def chat_state(self) -> dict:
+        """Aggregate state for the chat UI: model, session, messages, stats.
+
+        When no agent is attached, returns ``connected: false`` with empty
+        lists — not an error. The UI renders the same shape either way.
+        """
+        if self.agent is None:
+            return {
+                "connected": False,
+                "model": None,
+                "session": None,
+                "streaming": False,
+                "messages": [],
+                "stats": {},
+            }
+        try:
+            state = self.agent.state()
+        except Exception:  # noqa: BLE001
+            state = {}
+        try:
+            msgs = self.agent.messages()
+        except Exception:  # noqa: BLE001
+            msgs = []
+        try:
+            stats = self.agent.session_stats()
+        except Exception:  # noqa: BLE001
+            stats = {}
+        model = state.get("model") or {}
+        return {
+            "connected": True,
+            "model": {
+                "provider": model.get("provider", ""),
+                "id": model.get("id", ""),
+                "name": model.get("name", ""),
+            } if model else None,
+            "session": {
+                "file": state.get("sessionFile", ""),
+                "id": state.get("sessionId", ""),
+                "name": state.get("sessionName", ""),
+            },
+            "streaming": bool(state.get("isStreaming")),
+            "messages": [_normalize_message(m) for m in msgs],
+            "stats": stats,
+        }
+
+    def chat_messages(self) -> dict:
+        """Normalized messages for the UI."""
+        if self.agent is None:
+            return {"messages": []}
+        try:
+            msgs = self.agent.messages()
+        except Exception:  # noqa: BLE001
+            msgs = []
+        return {"messages": [_normalize_message(m) for m in msgs]}
+
+    def chat_models(self) -> dict:
+        """The models the agent knows about, normalized for the UI."""
+        if self.agent is None:
+            return {"models": []}
+        try:
+            raw = self.agent.models()
+        except Exception:  # noqa: BLE001
+            raw = []
+        out = []
+        for m in raw:
+            out.append({
+                "provider": m.get("provider", ""),
+                "id": m.get("id", ""),
+                "name": m.get("name", ""),
+                "contextWindow": m.get("contextWindow"),
+            })
+        return {"models": out}
+
+    def chat_sessions(self) -> dict:
+        """List Pi's on-disk sessions for the active root, plus the current one."""
+        from . import sessions as sessions_mod
+        root = self.active_root.path
+        items = sessions_mod.list_for(root)
+        current = ""
+        if self.agent is not None:
+            try:
+                state = self.agent.state()
+                current = state.get("sessionFile", "") or ""
+            except Exception:  # noqa: BLE001
+                current = ""
+        return {"sessions": items, "current": current}
+
+    def chat_new(self) -> dict:
+        if self.agent is None:
+            return {"error": "agent not attached"}
+        self.agent.new_session()
+        return {"ok": True}
+
+    def chat_switch(self, payload: dict) -> dict:
+        if self.agent is None:
+            return {"error": "agent not attached"}
+        path = (payload.get("path") or "").strip()
+        if not path:
+            return {"error": "path is required"}
+        self.agent.switch_session(path)
+        return {"ok": True}
+
+    def chat_set_model(self, payload: dict) -> dict:
+        if self.agent is None:
+            return {"error": "agent not attached"}
+        provider = (payload.get("provider") or "").strip()
+        model_id = (payload.get("modelId") or "").strip()
+        if not provider or not model_id:
+            return {"error": "provider and modelId are required"}
+        result = self.agent.set_model(provider, model_id)
+        return {"model": {
+            "provider": result.get("provider", ""),
+            "id": result.get("id", ""),
+            "name": result.get("name", ""),
+        }}
+
+    def chat_set_session_name(self, payload: dict) -> dict:
+        if self.agent is None:
+            return {"error": "agent not attached"}
+        name = (payload.get("name") or "").strip()
+        self.agent.set_session_name(name)
+        return {"ok": True}
+
+    def chat_delete_session(self, payload: dict) -> dict:
+        """Delete a Pi session file. Not gated on --allow-write: the file is
+        inside Pi's own agent directory, not the user's project tree."""
+        from . import sessions as sessions_mod
+        path = (payload.get("path") or "").strip()
+        if not path:
+            return {"error": "path is required"}
+        root = self.active_root.path
+        try:
+            sessions_mod.delete(Path(path), root)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {"ok": True}
+
     def save_file(self, payload: dict) -> dict:
         if not self.allow_write:
             raise ReadOnly("read-only server (start with --allow-write)")
@@ -1097,6 +1236,67 @@ def runner_argv(project, stage, params) -> list[str]:
     return runner.build_argv(project, stage, project.targets[stage.target], params)
 
 
+def _normalize_message(msg: dict) -> dict:
+    """Flatten an AgentMessage into the shape the UI expects.
+
+    The UI must not need to know about AgentMessage's content-block structure.
+    We concatenate text blocks into ``text``, extract tool calls and tool
+    results into their own fields, and surface ``stopReason`` for assistant
+    messages. A string ``content`` is also valid (older messages).
+    """
+    role = msg.get("role", "")
+    content = msg.get("content")
+    text_parts: list[str] = []
+    tool_calls: list[dict] = []
+    tool_result = None
+
+    if isinstance(content, str):
+        text_parts.append(content)
+    elif isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type", "")
+            if btype == "text":
+                text_parts.append(block.get("text", ""))
+            elif btype == "toolCall":
+                tool_calls.append({
+                    "name": block.get("name", ""),
+                    "arguments": block.get("arguments"),
+                    "id": block.get("id", ""),
+                })
+    # Tool results arrive as a message with role "toolResult".
+    if role == "toolResult":
+        tool_result = {
+            "name": msg.get("toolName", ""),
+            "text": _extract_text(content),
+            "isError": bool(msg.get("isError")),
+        }
+    stop = msg.get("stopReason") or None
+    if stop in ("pending", "deferred"):
+        stop = None
+    return {
+        "role": role,
+        "text": "".join(text_parts),
+        "toolCalls": tool_calls,
+        "toolResult": tool_result,
+        "stopReason": stop,
+    }
+
+
+def _extract_text(content) -> str:
+    """Best-effort text extraction from a content field (string or list)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+        return "".join(parts)
+    return ""
+
+
 def make_handler(app: App):
     web_root = resources.files("mi").joinpath("web")
 
@@ -1180,6 +1380,14 @@ def make_handler(app: App):
                     return self._json(app.settings(project, root_id))
                 if path == "/api/chat":
                     return self._json(app.chat_status())
+                if path == "/api/chat/state":
+                    return self._json(app.chat_state())
+                if path == "/api/chat/messages":
+                    return self._json(app.chat_messages())
+                if path == "/api/chat/models":
+                    return self._json(app.chat_models())
+                if path == "/api/chat/sessions":
+                    return self._json(app.chat_sessions())
                 if path == "/api/agent":
                     return self._json(app.agent_config())
                 if path == "/api/agent/models":
@@ -1203,7 +1411,12 @@ def make_handler(app: App):
                 if path == "/api/events/last-id":
                     return self._json({"last_id": app.bus.last_id})
                 if path == "/api/events":
-                    return self._sse(int(query.get("last_id", "0") or 0), query)
+                    # EventSource reconnects send Last-Event-ID; fall back to it
+                    # when the query string is absent. Without this, a proxy
+                    # that strips the query on reconnect would replay the
+                    # whole history.
+                    last_id = query.get("last_id") or self.headers.get("Last-Event-ID") or 0
+                    return self._sse(int(last_id), query)
                 if path == "/api/plugins":
                     return self._json(app.plugins())
                 if path == "/api/nodes":
@@ -1269,6 +1482,32 @@ def make_handler(app: App):
                     return self._json(app.chat_answer(body))
                 if path == "/api/chat/abort":
                     return self._json(app.chat_abort())
+                if path == "/api/chat/new":
+                    result = app.chat_new()
+                    if "error" in result:
+                        return self._json(result, 409)
+                    return self._json(result)
+                if path == "/api/chat/switch":
+                    result = app.chat_switch(body)
+                    if "error" in result:
+                        return self._json(result, 409 if result["error"] == "agent not attached" else 400)
+                    return self._json(result)
+                if path == "/api/chat/model":
+                    result = app.chat_set_model(body)
+                    if "error" in result:
+                        return self._json(result, 409 if result["error"] == "agent not attached" else 400)
+                    return self._json(result)
+                if path == "/api/chat/session/name":
+                    result = app.chat_set_session_name(body)
+                    if "error" in result:
+                        return self._json(result, 409)
+                    return self._json(result)
+                if path == "/api/chat/session/delete":
+                    result = app.chat_delete_session(body)
+                    if "error" in result:
+                        status = 400
+                        return self._json(result, status)
+                    return self._json(result)
                 if path == "/api/jobs":
                     return self._json(app.submit(body, self._actor()))
                 if path.startswith("/api/jobs/") and path.endswith("/cancel"):
@@ -1343,11 +1582,20 @@ def make_handler(app: App):
             try:
                 self.wfile.write(b": connected\n\n")
                 self.wfile.flush()
+                # Heartbeat: proxies (Cloudflare, Nginx) close idle streams
+                # after ~100s. A comment line every 15s keeps the connection
+                # alive without being visible to the EventSource parser.
+                heartbeat_interval = 15.0
                 while True:
-                    try:
-                        event = next(sub)
-                    except StopIteration:
-                        break
+                    event = sub.get(timeout=heartbeat_interval)
+                    if event is None:
+                        # Timeout: send a heartbeat comment and keep waiting.
+                        try:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            break
+                        continue
                     self.wfile.write(event.sse().encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

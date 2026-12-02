@@ -135,3 +135,97 @@ def test_agent_events_reach_the_server_bus(tmp_path):
         assert "".join(e.payload["text"] for e in events)
     finally:
         app.queue.stop()
+
+
+# ---------------------------------------------------------------- new commands
+
+
+def test_state_round_trips(agent):
+    instance, _bus = agent
+    data = instance.state()
+    assert data["model"]["id"] == "fake-model-1"
+    assert data["sessionId"] == "fake-session-id"
+
+
+def test_messages_round_trips(agent):
+    instance, _bus = agent
+    msgs = instance.messages()
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "user"
+    assert msgs[1]["role"] == "assistant"
+
+
+def test_models_round_trips(agent):
+    instance, _bus = agent
+    models = instance.models()
+    assert len(models) == 2
+    assert models[0]["id"] == "fake-model-1"
+
+
+def test_set_model_round_trips(agent):
+    instance, _bus = agent
+    result = instance.set_model("fake-provider", "fake-model-2")
+    assert result["id"] == "fake-model-2"
+
+
+def test_session_stats_round_trips(agent):
+    instance, _bus = agent
+    stats = instance.session_stats()
+    assert stats["tokens"]["total"] == 150
+    assert stats["cost"] == 0.01
+
+
+def test_new_session_round_trips(agent):
+    instance, _bus = agent
+    result = instance.new_session()
+    assert result["cancelled"] is False
+
+
+def test_switch_session_round_trips(agent):
+    instance, _bus = agent
+    result = instance.switch_session("/tmp/other.jsonl")
+    assert result["cancelled"] is False
+
+
+def test_set_session_name_round_trips(agent):
+    instance, _bus = agent
+    result = instance.set_session_name("my-session")
+    assert isinstance(result, dict)
+
+
+def test_status_does_not_spawn_process(agent):
+    instance, _bus = agent
+    # Before any command, _proc is None.
+    assert instance._proc is None
+    status = instance.status()
+    # status() must not have spawned the process.
+    assert instance._proc is None
+    assert status["connected"] is False
+    assert status["model"] is None
+    assert status["session"] is None
+
+
+def test_status_reports_model_and_session_when_running(agent):
+    instance, _bus = agent
+    # Spawn the process with a prompt.
+    instance.prompt("hi")
+    status = instance.status()
+    assert status["connected"] is True
+    assert status["model"]["id"] == "fake-model-1"
+    assert status["session"]["id"] == "fake-session-id"
+
+
+def test_length_stop_reason_publishes_chat_stop(agent):
+    instance, bus = agent
+    instance.prompt("please truncate this")
+    events = collect(bus, {"chat.stop"}, count=1, timeout=5.0)
+    assert len(events) == 1
+    assert events[0].payload["reason"] == "length"
+
+
+def test_normal_stop_reason_publishes_chat_stop(agent):
+    instance, bus = agent
+    instance.prompt("hello")
+    events = collect(bus, {"chat.stop"}, count=1, timeout=5.0)
+    assert len(events) == 1
+    assert events[0].payload["reason"] == "stop"

@@ -78,13 +78,53 @@ class RpcAgent:
     def status(self) -> dict:
         proc = self._proc
         running = proc is not None and proc.poll() is None
-        return {
+        base = {
             "connected": running,
             "command": self.command,
             "streaming": self._streaming,
             "pending_approvals": len(self._approvals),
             "error": self._last_error if not running else "",
         }
+        # Report model/session only when the process is already alive —
+        # status() is polled, so we must not spawn the agent just to answer it.
+        if not running:
+            base["model"] = None
+            base["session"] = None
+            return base
+        try:
+            state = self._state_snapshot()
+        except Exception:  # noqa: BLE001 - status must not raise
+            state = None
+        if state is None:
+            base["model"] = None
+            base["session"] = None
+        else:
+            model = state.get("model") or {}
+            base["model"] = {
+                "provider": model.get("provider", ""),
+                "id": model.get("id", ""),
+                "name": model.get("name", ""),
+            } if model else None
+            base["session"] = {
+                "file": state.get("sessionFile", ""),
+                "id": state.get("sessionId", ""),
+                "name": state.get("sessionName", ""),
+            }
+        return base
+
+    def _state_snapshot(self) -> dict | None:
+        """Fetch get_state without spawning the process.
+
+        Returns None if the agent is not running or the call fails.
+        """
+        if self._proc is None or self._proc.poll() is not None:
+            return None
+        try:
+            return self.rpc("get_state", _timeout=5.0)
+        except AgentError:
+            return None
+        except Exception:  # noqa: BLE001
+            return None
 
     def _ensure(self) -> subprocess.Popen:
         if self._proc is not None and self._proc.poll() is None:
@@ -190,6 +230,13 @@ class RpcAgent:
                 error = message.get("errorMessage") or ""
                 if error:
                     self._emit("chat.error", message=str(error))
+                # The UI needs to distinguish a normal stop from a truncation
+                # (output limit reached) or an abort. stopReason is always set
+                # on assistant message_end: "stop", "length", "aborted",
+                # "error", "toolUse".
+                stop = message.get("stopReason") or ""
+                if stop:
+                    self._emit("chat.stop", reason=stop, error=error)
             return
 
         if kind == "turn_end":
@@ -306,6 +353,60 @@ class RpcAgent:
             return self._call({"id": f"req-{uuid.uuid4().hex[:8]}", "type": "abort"}, timeout=15)
         except AgentError as exc:
             return {"error": str(exc)}
+
+    # -------------------------------------------------- generic command
+
+    def rpc(self, type: str, *, _timeout: float | None = None, **fields) -> dict:
+        """Send one command and wait for its response.
+
+        Raises :class:`AgentError` when the reply has ``success: false``.
+        Returns the ``data`` field of the response (or an empty dict when the
+        response carries no data). Reuses the existing ``_pending`` mechanism
+        that ``prompt()`` uses, so correlation is identical.
+        """
+        request_id = f"req-{uuid.uuid4().hex[:8]}"
+        record = {"id": request_id, "type": type, **fields}
+        response = self._call(record, timeout=_timeout or 30.0)
+        if response.get("error") and not response.get("success"):
+            raise AgentError(response["error"])
+        if response.get("success") is False:
+            err = response.get("error") or f"{type} failed"
+            raise AgentError(err)
+        return response.get("data") or {}
+
+    def state(self) -> dict:
+        """``get_state``: model, session, streaming flag, message counts."""
+        return self.rpc("get_state")
+
+    def messages(self) -> list[dict]:
+        """``get_messages``: the full conversation as AgentMessage objects."""
+        data = self.rpc("get_messages")
+        return data.get("messages") or []
+
+    def models(self) -> list[dict]:
+        """``get_available_models``: every model the agent knows about."""
+        data = self.rpc("get_available_models")
+        return data.get("models") or []
+
+    def set_model(self, provider: str, model_id: str) -> dict:
+        """``set_model``: switch to a specific provider/model pair."""
+        return self.rpc("set_model", provider=provider, modelId=model_id)
+
+    def session_stats(self) -> dict:
+        """``get_session_stats``: tokens, cost, context usage, counts."""
+        return self.rpc("get_session_stats")
+
+    def new_session(self) -> dict:
+        """``new_session``: start a fresh session. Returns ``{cancelled: bool}``."""
+        return self.rpc("new_session")
+
+    def switch_session(self, path: str) -> dict:
+        """``switch_session``: load a different session file by path."""
+        return self.rpc("switch_session", sessionPath=path)
+
+    def set_session_name(self, name: str) -> dict:
+        """``set_session_name``: give the current session a display name."""
+        return self.rpc("set_session_name", name=name)
 
     def close(self) -> None:
         proc = self._proc
