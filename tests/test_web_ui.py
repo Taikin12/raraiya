@@ -350,3 +350,69 @@ def test_proposals_run_ui_is_wired():
     assert "data-run-proposal" in js
     assert "/proposals/${encodeURIComponent(id)}/run" in js
     assert "承認すると実行できます" in js
+
+
+def test_assistant_pane_offers_model_and_save_note(page, live_server):
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="アシスタント").click()
+    page.wait_for_timeout(500)
+    assert page.locator("#pane-assistant").is_visible()
+    assert page.locator("#assistant-model").count() == 1
+    assert page.locator("#assistant-input").count() == 1
+    save = page.locator("#assistant-save-note")
+    assert save.count() == 1
+    assert save.is_disabled(), "nothing has been answered yet"
+
+
+def test_plan_draft_prefills_the_assistant_with_the_brief(page, live_server):
+    """The button must not auto-send: it fills the composer and stops."""
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".side-switch button[data-side='todo']").click()
+    page.wait_for_timeout(300)
+    page.locator("#plan-draft-btn").click()
+    page.wait_for_timeout(800)
+    assert page.locator("#pane-assistant").is_visible()
+    value = page.locator("#assistant-input").input_value()
+    assert "次の現状をもとに" in value
+    assert "--- brief ---" in value
+
+
+def test_approved_runnable_proposal_offers_run(page, live_server):
+    """Route the proposal API so the card can be exercised without a real plugin."""
+    base_url, _, _ = live_server
+    page.route(
+        "**/api/proposals*",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=(
+                '[{"id":"p1","title":"try x=1","status":"approved","runnable":true,'
+                '"metric":"m","predicted":{},"params":{"x":1},"rationale":""},'
+                '{"id":"p2","title":"try x=2","status":"proposed","runnable":true,'
+                '"metric":"m","predicted":{},"params":{"x":2},"rationale":""}]'
+            ),
+        ),
+    )
+    page.route(
+        "**/api/proposals/p1/run*",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body='{"job":{"id":"job-9999"},"proposal":{"id":"p1","status":"running"}}',
+        ),
+    )
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="提案").click()
+    page.wait_for_timeout(600)
+
+    approved = page.locator("#proposals .card", has_text="try x=1")
+    proposed = page.locator("#proposals .card", has_text="try x=2")
+    assert approved.locator("[data-run-proposal='p1']").count() == 1
+    assert proposed.locator("[data-run-proposal='p2']").count() == 0
+    assert "承認すると実行できます" in proposed.inner_text()
+
+    approved.locator("[data-run-proposal='p1']").click()
+    page.wait_for_timeout(800)
+    assert page.locator("#pane-jobs").is_visible()
