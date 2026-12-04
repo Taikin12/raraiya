@@ -57,6 +57,10 @@ class ReadOnly(RuntimeError):
     """Raised when a write is attempted on a server started without --allow-write."""
 
 
+class NotFound(RuntimeError):
+    """Raised when a named object (a proposal, a job) does not exist."""
+
+
 class App:
     """Long-lived state: the opened workspaces, the bus, the queue, the worker."""
 
@@ -784,14 +788,83 @@ class App:
 
     def proposals(self, project_name: str = "", root_id: str = "") -> list[dict]:
         project = self.project(project_name, root_id)
-        return [
-            {
+        plugin = None
+        try:
+            plugin = load_plugin(project.plugin)
+        except Exception:
+            pass
+        out: list[dict] = []
+        for _path, p in proposal_mod.discover(project.root):
+            runnable = False
+            if plugin is not None:
+                try:
+                    runnable = plugin.run_spec(p.params) is not None
+                except Exception:
+                    runnable = False
+            out.append({
                 "id": p.id, "title": p.title, "status": p.status, "metric": p.metric,
                 "predicted": p.predicted, "params": p.params, "rationale": p.rationale,
                 "proposed_by": p.proposed_by, "created_at": p.created_at,
-            }
-            for _path, p in proposal_mod.discover(project.root)
-        ]
+                "runnable": runnable,
+            })
+        return out
+
+    def _run_spec_for(self, project, params: dict) -> dict | None:
+        return load_plugin(project.plugin).run_spec(params)
+
+    def proposal_run_plan(self, proposal_id: str, project_name: str = "",
+                          root_id: str = "") -> dict:
+        """Dry-run view of turning a proposal into a job."""
+        project = self.project(project_name, root_id)
+        proposal = proposal_mod.load(project.root, proposal_id)
+        if proposal is None:
+            raise NotFound(f"no such proposal: {proposal_id}")
+        spec = self._run_spec_for(project, proposal.params)
+        if spec is None:
+            raise proposal_mod.ProposalError(
+                "このプロジェクトは提案から実行する方法を定義していません")
+        stage_name = spec.get("stage")
+        params = spec.get("params") or {}
+        stage = project.stage(stage_name)
+        fp = runner.fingerprint(project, stage, params, [])
+        verdict = policy_mod.check(project, stage, fp, 1)
+        return {
+            "ok": True,
+            "stage": stage_name,
+            "params": params,
+            "estimate_min": round(policy_mod.estimate_min(stage, 1), 1),
+            "allowed": verdict.allowed,
+            "reason": verdict.reason,
+        }
+
+    def proposal_run(self, proposal_id: str, payload: dict, actor: str = "") -> dict:
+        """Submit an approved proposal through the normal job path.
+
+        The server does not require ``status == "approved"``; the UI only offers
+        the button in that state. A heavy stage still needs its approval via
+        ``policy`` inside ``submit``.
+        """
+        if not self.allow_write:
+            raise ReadOnly("read-only server (start with --allow-write)")
+        project = self.project(payload.get("project", ""), payload.get("workspace", ""))
+        proposal = proposal_mod.load(project.root, proposal_id)
+        if proposal is None:
+            raise NotFound(f"no such proposal: {proposal_id}")
+        spec = self._run_spec_for(project, proposal.params)
+        if spec is None:
+            raise proposal_mod.ProposalError(
+                "このプロジェクトは提案から実行する方法を定義していません")
+        workspace = payload.get("workspace") or self.active_root.id
+        job = self.submit({
+            "project": project.name,
+            "workspace": workspace,
+            "stage": spec.get("stage"),
+            "params": spec.get("params") or {},
+        }, actor=actor)
+        updated = proposal_mod.set_status(
+            project.root, proposal_id, "running", actor=actor or self.actor.name)
+        self.bus.publish("proposal.running", id=updated.id, status=updated.status)
+        return {"job": job, "proposal": updated.as_dict()}
 
     def todo(self, project_name: str = "", root_id: str = "") -> dict:
         """What the human still has to act on, from state that already exists.
@@ -1507,6 +1580,9 @@ def make_handler(app: App):
                     return self._json(app.series(metric, project, query.get("method", ""), root_id))
                 if path == "/api/proposals":
                     return self._json(app.proposals(project, root_id))
+                if path.startswith("/api/proposals/") and path.endswith("/run"):
+                    proposal_id = unquote(path[len("/api/proposals/"):-len("/run")])
+                    return self._json(app.proposal_run_plan(proposal_id, project, root_id))
                 if path == "/api/todo":
                     return self._json(app.todo(project, root_id))
                 if path == "/api/activity":
@@ -1588,6 +1664,10 @@ def make_handler(app: App):
                     return self._json(app.verify(query.get("plugin", ""), project, root_id))
                 if path == "/api/cite":
                     return self._json(app.cite(query.get("text", ""), project, root_id))
+            except proposal_mod.ProposalError as exc:
+                return self._json({"error": str(exc)}, 422)
+            except NotFound as exc:
+                return self._json({"error": str(exc)}, 404)
             except manifest_mod.ManifestError as exc:
                 return self._json({"error": str(exc)}, 404)
             except files_mod.PathError as exc:
@@ -1670,6 +1750,9 @@ def make_handler(app: App):
                     return self._json(app.remove_member({"name": unquote(path.split("/")[-2])}))
                 if path == "/api/proposals/promote":
                     return self._json(app.proposals_promote(body, self._actor()))
+                if path.startswith("/api/proposals/") and path.endswith("/run"):
+                    proposal_id = unquote(path[len("/api/proposals/"):-len("/run")])
+                    return self._json(app.proposal_run(proposal_id, body, self._actor()))
                 if path == "/api/plan":
                     stages = body.get("stage") or []
                     if isinstance(stages, str):
@@ -1713,6 +1796,8 @@ def make_handler(app: App):
                 return self._json({"error": str(exc)}, 403)
             except proposal_mod.ProposalError as exc:
                 return self._json({"error": str(exc)}, 422)
+            except NotFound as exc:
+                return self._json({"error": str(exc)}, 404)
             except storage_mod.StorageError as exc:
                 return self._json({"error": str(exc)}, 409)
             except config_mod.ConfigError as exc:

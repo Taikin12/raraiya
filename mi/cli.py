@@ -1320,6 +1320,8 @@ def cmd_propose(args) -> int:
 
 def cmd_proposals(args) -> int:
     project = _project(args)
+    if args.run:
+        return _run_proposal(project, args)
     items = proposal_mod.discover(project.root)
     if args.status:
         items = [(path, p) for path, p in items if p.status == args.status]
@@ -1344,6 +1346,30 @@ def cmd_proposals(args) -> int:
             print(f"{r['status']:<9} {r['id']}  {r['title']}")
     emit(payload, args.json, pretty)
     return 0
+
+
+def _run_proposal(project, args) -> int:
+    proposal = proposal_mod.load(project.root, args.run)
+    if proposal is None:
+        print(f"no such proposal: {args.run}", file=sys.stderr)
+        return 1
+    spec = load_plugin(project.plugin).run_spec(proposal.params)
+    if spec is None:
+        print("このプロジェクトは提案から実行する方法を定義していません", file=sys.stderr)
+        return 1
+    stage = project.stage(spec.get("stage"))
+    params = spec.get("params") or {}
+    fp = runner.fingerprint(project, stage, params, [])
+    verdict = policy.check(project, stage, fp, 1)
+    if not verdict.allowed:
+        emit({"stage": stage.name, **verdict.as_dict()}, args.json,
+             lambda v: print(f"refused: {v['stage']} — {v['reason']}"))
+        return 2
+    actor = _actor(args)
+    result = runner.run(project, stage, params, actor=actor)
+    proposal_mod.set_status(project.root, proposal.id, "running", actor=actor)
+    print(result.exec_id)
+    return 0 if result.ok or result.skipped else 1
 
 
 def cmd_promote(args) -> int:
@@ -1547,6 +1573,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("proposals", help="list proposals")
     s.add_argument("--status")
+    s.add_argument("--run", metavar="ID", help="run the stage a proposal maps to")
     s.set_defaults(func=cmd_proposals)
 
     s = sub.add_parser("promote", help="set a proposal's status")

@@ -177,6 +177,15 @@ class Plugin:
         """
         return []
 
+    def run_spec(self, params: dict) -> dict | None:
+        """Map a proposal's parameters onto a stage run.
+
+        Return {"stage": name, "params": {...}} or None. None is the default and
+        means this project cannot turn a proposal into a run automatically; the UI
+        then offers no run button.
+        """
+        return None
+
 
 # Keyed by (name, resolved source) so setting MI_PLUGIN_PATH can shadow a
 # bundled plugin without a stale entry winning. Tests and long-lived servers

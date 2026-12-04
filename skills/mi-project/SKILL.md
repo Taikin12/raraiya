@@ -89,6 +89,7 @@ step: a project plugin also shadows a bundled one of the same name.
 | `bounds` | physically plausible range per metric |
 | `constraints` | feasibility predicates for the optimiser |
 | `cross_check(rows)` | project-level consistency checks across metrics |
+| `run_spec(params)` | map a proposal to a stage run: `{"stage": ..., "params": ...}` or `None` |
 
 Project vocabulary lives **here**, not in the harness: column names, phases,
 metric ranges.

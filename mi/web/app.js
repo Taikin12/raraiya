@@ -33,6 +33,8 @@ const state = {
     approvals: new Map(),
     models: [],
     sessions: [],
+    messages: [],
+    lastText: "",
     atBottom: true,
   },
 };
@@ -126,7 +128,11 @@ async function api(path, options = {}) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
-  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `${res.status} ${res.statusText}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -589,19 +595,42 @@ async function loadProposals() {
     const metric = p.metric || Object.keys(p.predicted || {})[0] || "";
     const obj = metric.startsWith("dG") ? `|${metric}|` : metric;
     const pred = p.predicted || {};
-    const actions = p.status === "proposed" ? `
-      <div class="card-actions">
-        <button class="btn primary" type="button" data-promote="${esc(p.id)}" data-status="approved">承認</button>
-        <button class="btn" type="button" data-promote="${esc(p.id)}" data-status="rejected">却下</button>
-      </div>` : "";
+    const actions = [];
+    if (p.status === "proposed") {
+      actions.push(`<button class="btn primary" type="button" data-promote="${esc(p.id)}" data-status="approved">承認</button>`);
+      actions.push(`<button class="btn" type="button" data-promote="${esc(p.id)}" data-status="rejected">却下</button>`);
+      if (p.runnable === true) actions.push(`<span class="dim small">承認すると実行できます</span>`);
+    }
+    if (p.runnable === true && p.status === "approved") {
+      actions.push(`<button class="btn primary" type="button" data-run-proposal="${esc(p.id)}">実行</button>`);
+    }
+    const actionHtml = actions.length ? `<div class="card-actions">${actions.join("")}</div>` : "";
     return `<article class="card">
       <span class="status ${esc(p.status)}">${esc(p.status)}</span>
       <h3>${esc(p.title)}</h3>
       <div class="pred">${esc(obj)} = ${esc(fmt(pred[metric]))}${pred.sd != null ? ` ± ${esc(fmt(pred.sd))}` : ""}</div>
       <p>${esc(p.rationale || "")}</p>
-      ${actions}
+      ${actionHtml}
     </article>`;
   }).join("") : `<div class="empty">提案はありません（<code>mi propose</code>）</div>`;
+}
+
+async function runProposal(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api(`${API}/proposals/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({})),
+    });
+    toast(`ジョブ ${(data.job && data.job.id) || ""} を投入しました`);
+    activate(ensureTab("jobs", "main", "ジョブ"));
+  } catch (err) {
+    if (err.status === 403) toast(`承認が必要: ${err.message}`);
+    else toast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function promoteProposal(id, status) {
@@ -1016,7 +1045,7 @@ function handleChatEvent(ev) {
       state.assistant.streaming = false;
       state.assistant.current = null;
       setAssistantBusy(false);
-      void refreshAssistantState();
+      void refreshAssistantState().then(updateAssistantLastText);
       break;
     }
     case "agent.exited":
@@ -1845,6 +1874,49 @@ async function answerApproval(id, payload) {
   }
 }
 
+function updateAssistantLastText() {
+  const messages = state.assistant.messages || [];
+  let text = "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "assistant" && m.text) { text = m.text; break; }
+  }
+  state.assistant.lastText = text;
+  const btn = $("#assistant-save-note");
+  if (btn) btn.disabled = !text.trim();
+}
+
+function noteTitleFromText(text) {
+  const line = String(text || "").split(/\r?\n/).find((l) => l.trim());
+  let title = line ? line.replace(/^\s*#+\s*/, "").trim() : "";
+  if (!title) {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    title = `計画 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  return title.slice(0, 60);
+}
+
+async function saveAssistantNote() {
+  const text = state.assistant.lastText || "";
+  if (!text.trim()) return;
+  const btn = $("#assistant-save-note");
+  if (btn) btn.disabled = true;
+  const title = noteTitleFromText(text);
+  try {
+    await api(`${API}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope({ title, body: text })),
+    });
+    toast(title);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (btn) btn.disabled = !(state.assistant.lastText || "").trim();
+  }
+}
+
 async function refreshAssistantState() {
   try {
     const st = await api(`${API}/chat/state`);
@@ -1915,6 +1987,7 @@ function renderTranscript(messages) {
   const log = $("#assistant-log");
   log.innerHTML = "";
   state.assistant.approvals.clear();
+  state.assistant.messages = messages;
   for (const m of messages) {
     if (m.role === "user") {
       addMsg("user", m.text || "");
@@ -1963,6 +2036,7 @@ function renderTranscript(messages) {
   }
   state.assistant.atBottom = true;
   log.scrollTop = log.scrollHeight;
+  updateAssistantLastText();
 }
 
 async function loadAssistant() {
@@ -2718,6 +2792,8 @@ async function boot() {
   });
 
   $("#proposals").addEventListener("click", (ev) => {
+    const run = ev.target.closest("[data-run-proposal]");
+    if (run) { void runProposal(run.dataset.runProposal, run); return; }
     const b = ev.target.closest("[data-promote]");
     if (!b) return;
     void promoteProposal(b.dataset.promote, b.dataset.status);
@@ -2834,6 +2910,7 @@ async function boot() {
   }
 
   /* Assistant pane */
+  $("#assistant-save-note").addEventListener("click", () => void saveAssistantNote());
   $("#assistant-log").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-approve]");
     if (!b) return;

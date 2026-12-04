@@ -12,6 +12,7 @@ human clicking around would notice.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.request
 from pathlib import Path
@@ -319,3 +320,33 @@ def test_assistant_pane_and_sidebar_tabs(page, live_server):
     # In a fresh scaffold with no agent, we expect the disconnected message
     text = sessions.inner_text()
     assert "エージェント未接続" in text or "セッションがありません" in text, f"sessions text was {text!r}"
+
+
+# ------------------------------------------------------- structural UI (no browser)
+
+
+WEB_ROOT = Path(__file__).resolve().parent.parent / "mi" / "web"
+
+
+def test_assistant_save_note_button_is_disabled_on_fresh_project():
+    html = (WEB_ROOT / "index.html").read_text()
+    tag = re.search(r'<button[^>]*id="assistant-save-note"[^>]*>', html)
+    assert tag is not None, "assistant pane needs a #assistant-save-note button"
+    markup = tag.group(0)
+    assert 'type="button"' in markup
+    assert "disabled" in markup
+    assert "ノートに保存" in html
+
+
+def test_proposals_pane_structure_present():
+    html = (WEB_ROOT / "index.html").read_text()
+    assert 'id="pane-proposals"' in html
+    assert 'id="proposals"' in html
+    assert 'id="propose-btn"' in html
+
+
+def test_proposals_run_ui_is_wired():
+    js = (WEB_ROOT / "app.js").read_text()
+    assert "data-run-proposal" in js
+    assert "/proposals/${encodeURIComponent(id)}/run" in js
+    assert "承認すると実行できます" in js
