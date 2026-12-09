@@ -1,0 +1,17 @@
+{
+  "synthetic": true,
+  "note": "synthetic fixture for the example; not a calculation",
+  "interpretation": "ideal-lattice values; in reality coating defects limit performance",
+  "model": "fixture",
+  "material": "Ni",
+  "at_frac": {"Ni": 1.0},
+  "T_K": 300,
+  "thickness_um": 20,
+  "D_rel": 1.0,
+  "S_rel": 1.0,
+  "P_rel": 1.0,
+  "RF": 1.0,
+  "D_m2_s": 1.0e-13,
+  "D_eff_rel": 1.0,
+  "trap": {"E_b_eV": 0.0, "N_t_fraction": 0.0}
+}

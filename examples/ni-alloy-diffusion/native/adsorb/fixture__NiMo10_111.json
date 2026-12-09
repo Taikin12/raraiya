@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "note": "synthetic fixture for the example; not a calculation",
+  "model": "fixture",
+  "surface": "NiMo10_111",
+  "facet": 111,
+  "adsorbate": "H",
+  "at_frac": {"Ni": 0.9, "Mo": 0.1},
+  "best": {"site": "hcp", "dE_H": -0.190, "dG_H": 0.050},
+  "e_abs": 0.120,
+  "sites": [
+    {"site": "hcp", "dE_H": -0.190, "dG_H": 0.050},
+    {"site": "fcc", "dE_H": -0.180, "dG_H": 0.060},
+    {"site": "bridge", "dE_H": -0.150, "dG_H": 0.090}
+  ]
+}

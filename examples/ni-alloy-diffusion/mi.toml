@@ -1,0 +1,53 @@
+# Example: Ni-alloy hydrogen adsorption / insertion / migration / permeation.
+# Copy this to <your-project>/mi.toml, replace the fixture JSON under native/,
+# and add the compute scripts referenced by the stages.
+
+[project]
+name = "ni-alloy-diffusion"
+plugin = "ni_alloy"
+result_dir = "runs"
+native_dir = "native"
+
+[targets.gpu-box]
+kind = "ssh"
+host = "win11"
+workdir = "~/MI/NiAlloyH"
+prefix = ["wsl.exe", "-d", "Ubuntu", "--", "bash", "-lc"]
+
+[stages.substitute]
+cmd = "micromamba run -n mlp python scripts/build_alloys.py --dopants {dopants} --fractions {fractions} --seeds {seeds}"
+params = { dopants = "Co,Fe,Mo,W,Cr,Cu,Mn", fractions = "5,10,20", seeds = 3 }
+est_min_per_item = 1.0
+outputs = ["data/alloys/*.extxyz", "data/surfaces/*.extxyz"]
+
+[stages.adsorb]
+deps = ["substitute"]
+cmd = "micromamba run -n mlp python scripts/adsorb_h.py --model {model} --targets \"{targets}\""
+params = { model = "mace-mp" }
+est_min_per_item = 0.5
+
+[stages.insert]
+deps = ["substitute"]
+cmd = "micromamba run -n mlp python scripts/insert_h.py --model {model}"
+params = { model = "mace-mp" }
+est_min_per_item = 2.0
+
+[stages.migrate]
+deps = ["insert"]
+cmd = "micromamba run -n mlp python scripts/neb_h.py --model {model} --images {images}"
+params = { model = "mace-mp", images = 7 }
+est_min_per_item = 20.0
+gpu = 1
+
+[stages.permeate]
+deps = ["insert", "migrate"]
+cmd = "micromamba run -n mlp python scripts/permeate.py --T {T} --thickness-um {thickness_um}"
+params = { T = 300, thickness_um = 20 }
+est_min_per_item = 0.2
+
+[stages.dft]
+deps = ["adsorb", "insert", "migrate"]
+cmd = "bash scripts/run_dft.sh \"{targets}\""
+target = "gpu-box"
+heavy = true
+est_min_per_item = 120.0

@@ -416,3 +416,37 @@ def test_approved_runnable_proposal_offers_run(page, live_server):
     approved.locator("[data-run-proposal='p1']").click()
     page.wait_for_timeout(800)
     assert page.locator("#pane-jobs").is_visible()
+
+
+def test_assistant_renders_markdown_tables(page, live_server):
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    html = page.evaluate("() => window.__mi.renderMarkdown('| a | b |\\n|---|---|\\n| 1 | 2 |')")
+    assert "<table" in html
+    assert "<th>a</th>" in html
+    assert "<td>1</td>" in html
+
+
+def test_streaming_deltas_are_rendered_as_markdown(page, live_server):
+    """A long answer must not stay raw text while it streams."""
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="アシスタント").click()
+    page.wait_for_timeout(300)
+    page.evaluate("() => window.__mi.appendDelta('**bold**')")
+    page.wait_for_timeout(400)
+    assert page.locator("#assistant-log .msg.assistant .body strong").count() == 1
+
+
+def test_busy_state_recovers_when_the_server_is_not_streaming(page, live_server):
+    """A lost chat.done must not leave the send button on 実行中… forever."""
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="アシスタント").click()
+    page.wait_for_timeout(300)
+    page.evaluate("() => { window.__mi.state.assistant.streaming = true; window.__mi.setAssistantBusy(true); }")
+    assert page.locator("#assistant-send").inner_text().startswith("実行中")
+    # Two polls at 4s each; no agent is attached, so the server says not streaming.
+    page.wait_for_timeout(9500)
+    assert page.locator("#assistant-send").inner_text().strip() == "送信"
+    assert page.locator("#assistant-abort").is_hidden()

@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "note": "synthetic fixture for the example; not a calculation",
+  "model": "fixture",
+  "surface": "NiCo10_111",
+  "facet": 111,
+  "adsorbate": "H",
+  "at_frac": {"Ni": 0.9, "Co": 0.1},
+  "best": {"site": "fcc", "dE_H": -0.360, "dG_H": -0.120},
+  "e_abs": 0.060,
+  "sites": [
+    {"site": "fcc", "dE_H": -0.360, "dG_H": -0.120},
+    {"site": "hcp", "dE_H": -0.350, "dG_H": -0.110},
+    {"site": "hollow", "dE_H": -0.330, "dG_H": -0.090}
+  ]
+}

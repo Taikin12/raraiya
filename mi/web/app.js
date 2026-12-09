@@ -991,7 +991,7 @@ async function resetToProject() {
 function renderWorkspaceMembers() {
   $("#ws-members").innerHTML = (state.members || []).map((m) => `
     <li>
-      <span class="nm mono">${esc(m.name)}</span>
+      <button class="ws-open nm mono" type="button" data-ws-project="${esc(m.name)}" aria-current="${m.name === (state.status?.project || '') ? 'true' : 'false'}" ${m.ok ? '' : 'disabled'} title="このプロジェクトに切り替え">${esc(m.name)}</button>
       ${m.ok ? `<span class="dim">${esc(m.plugin)}</span>`
              : `<span class="bad">${esc(m.error)}</span>`}
       <button class="link-btn" data-ws-remove="${esc(m.name)}" title="外す">✕</button>
@@ -1022,6 +1022,20 @@ async function removeWorkspaceMember(name) {
   toast(`${name} を外しました`);
 }
 
+async function switchProject(name) {
+  const member = (state.members || []).find((m) => m.name === name);
+  if (!member || !member.ok) return;
+  await loadProject(name);
+  state.tabs = [];
+  state.metrics = [];
+  state.open = {};
+  await loadTree();
+  initTabsNav();
+  $("#ws-dialog").close();
+  $("#ws-btn").setAttribute("aria-expanded", "false");
+  toast(`${name} に切り替えました`);
+}
+
 function handleChatEvent(ev) {
   const payload = ev.payload || {};
   switch (ev.kind) {
@@ -1029,7 +1043,10 @@ function handleChatEvent(ev) {
       appendDelta(payload.text || "");
       break;
     case "chat.tool":
-      if (payload.phase === "start") addToolCard(payload);
+      if (payload.phase === "start") { endAssistantMessage(); addToolCard(payload); }
+      break;
+    case "chat.turn":
+      endAssistantMessage();
       break;
     case "chat.approval":
       renderApproval(payload);
@@ -1043,7 +1060,7 @@ function handleChatEvent(ev) {
     case "chat.done":
     case "chat.agent_end": {
       state.assistant.streaming = false;
-      state.assistant.current = null;
+      endAssistantMessage();
       setAssistantBusy(false);
       void refreshAssistantState().then(updateAssistantLastText);
       break;
@@ -1646,6 +1663,21 @@ function renderMarkdown(src) {
   text = text.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
   // Headings
   text = text.replace(/^(#{1,6})\s+(.+)$/gm, (_, h, t) => `<h${h.length}>${t}</h${h.length}>`);
+  // Pipe tables (a header row, a separator row, then body rows). An agent
+  // writes these constantly; leaving them as pipes was the worst part of the
+  // old rendering.
+  text = text.replace(
+    /(^|\n)(\|[^\n]*\|\n\|?[ :|-]+\|?\n(?:\|[^\n]*\|(?:\n|$))*)/g,
+    (_, pre, block) => {
+      const lines = block.trim().split("\n");
+      const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(lines[0]);
+      const rows = lines.slice(2).map(cells);
+      const th = head.map((h) => `<th>${h}</th>`).join("");
+      const body = rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
+      return `${pre}<table class="md-table"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>`;
+    },
+  );
   // Unordered lists
   text = text.replace(/(^|\n)((?:[-*]\s+.+(?:\n|$))+)/g, (_, pre, block) => {
     const items = block.trim().split(/\n/).map((l) => `<li>${l.replace(/^[-*]\s+/, "")}</li>`).join("");
@@ -1665,7 +1697,7 @@ function renderMarkdown(src) {
   text = text.split(/\n{2,}/).map((p) => {
     const trimmed = p.trim();
     if (!trimmed) return "";
-    if (/^<(h[1-6]|ul|ol|pre|blockquote)/.test(trimmed)) return trimmed;
+    if (/^<(h[1-6]|ul|ol|pre|table|blockquote)/.test(trimmed)) return trimmed;
     return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
   }).join("\n");
   // Restore code blocks
@@ -1702,11 +1734,38 @@ function addMsg(role, text, cls = "") {
   return div;
 }
 
+let assistantRenderTimer = null;
+
 function appendDelta(text) {
-  if (!state.assistant.current) state.assistant.current = addMsg("assistant", "");
-  const body = state.assistant.current.querySelector(".body");
-  body.textContent += text;
+  if (!state.assistant.current) {
+    state.assistant.current = addMsg("assistant", "");
+    state.assistant.buffer = "";
+  }
+  state.assistant.buffer = (state.assistant.buffer || "") + text;
+  // Render as it grows: an answer that streams for a minute should not be a
+  // wall of raw Markdown until it finishes. Debounced so a fast stream does not
+  // re-parse on every token.
+  if (assistantRenderTimer) return;
+  assistantRenderTimer = setTimeout(() => {
+    assistantRenderTimer = null;
+    renderCurrentAssistant();
+  }, 120);
+}
+
+function renderCurrentAssistant() {
+  const el = state.assistant.current;
+  if (!el) return;
+  const body = el.querySelector(".body");
+  if (!body) return;
+  body.innerHTML = renderMarkdown(state.assistant.buffer || "");
   maybeScrollLog();
+}
+
+function endAssistantMessage() {
+  if (assistantRenderTimer) { clearTimeout(assistantRenderTimer); assistantRenderTimer = null; }
+  renderCurrentAssistant();
+  state.assistant.current = null;
+  state.assistant.buffer = "";
 }
 
 function addToolCard(payload) {
@@ -1823,6 +1882,34 @@ async function sendAssistant(text) {
   }
 }
 
+let busyWatchTimer = null;
+
+function startBusyWatch() {
+  stopBusyWatch();
+  state.assistant.busyIdle = 0;
+  // If a terminal SSE event is lost, the button would say 実行中… forever.
+  // The server's own state is authoritative, so ask it while busy.
+  busyWatchTimer = setInterval(async () => {
+    if (!state.assistant.streaming) { stopBusyWatch(); return; }
+    try {
+      const st = await api(`${API}/chat/state`);
+      if (st.streaming) { state.assistant.busyIdle = 0; return; }
+      state.assistant.busyIdle = (state.assistant.busyIdle || 0) + 1;
+      if (state.assistant.busyIdle >= 2) {
+        state.assistant.streaming = false;
+        endAssistantMessage();
+        setAssistantBusy(false);
+        void refreshAssistantState().then(updateAssistantLastText);
+        toast("応答が終了しました");
+      }
+    } catch { /* transient */ }
+  }, 4000);
+}
+
+function stopBusyWatch() {
+  if (busyWatchTimer) { clearInterval(busyWatchTimer); busyWatchTimer = null; }
+}
+
 function setAssistantBusy(busy) {
   const input = $("#assistant-input");
   if (input) input.disabled = false;
@@ -1830,6 +1917,7 @@ function setAssistantBusy(busy) {
   if (send) send.textContent = busy ? "実行中…" : "送信";
   const abort = $("#assistant-abort");
   if (abort) abort.hidden = !busy;
+  if (busy) startBusyWatch(); else stopBusyWatch();
 }
 
 function renderApproval(ev) {
@@ -2889,6 +2977,11 @@ async function boot() {
     void addWorkspaceMember(name).catch((err) => toast(err.message));
   });
   $("#ws-members").addEventListener("click", (ev) => {
+    const openBtn = ev.target.closest("[data-ws-project]");
+    if (openBtn && !openBtn.disabled) {
+      void switchProject(openBtn.dataset.wsProject).catch((err) => toast(err.message));
+      return;
+    }
     const b = ev.target.closest("[data-ws-remove]");
     if (b) void removeWorkspaceMember(b.dataset.wsRemove).catch((err) => toast(err.message));
   });
@@ -3010,3 +3103,7 @@ async function openFilePrompt() {
 }
 
 void boot();
+
+// Test/debug hook. app.js is a module, so integration tests cannot reach these
+// otherwise. Nothing here exposes credentials; it is the same state the UI uses.
+window.__mi = { state, renderMarkdown, appendDelta, setAssistantBusy };

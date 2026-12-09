@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "note": "synthetic fixture for the example; not a calculation",
+  "model": "fixture",
+  "material": "NiW10",
+  "at_frac": {"Ni": 0.9, "W": 0.1},
+  "path": "oct-oct",
+  "images": 7,
+  "e_mig": 0.470,
+  "e_mig_sd": 0.015
+}

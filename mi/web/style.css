@@ -603,6 +603,13 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
   padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--border-radius-8);
 }
 .ws-members .nm { flex: 1; }
+.ws-members .ws-open {
+  flex: 1; display: flex; align-items: center; border: 0; background: none;
+  color: inherit; font: inherit; padding: 0; text-align: left; cursor: pointer;
+}
+.ws-members .ws-open:disabled { cursor: default; opacity: .55; }
+.ws-members .ws-open:not(:disabled):hover { color: var(--accent); }
+.ws-members .ws-open[aria-current="true"] { font-weight: 700; }
 .ws-members .bad { color: var(--color-semantic-error-1); font-size: 12px; }
 .ws-add { display: flex; gap: 6px; }
 .ws-add input {
@@ -1017,3 +1024,8 @@ tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
 .record-metrics li { margin: 1px 0; }
 .record-metrics-wrap h4 { margin: 0 0 4px; font-size: 12px; color: var(--dim); }
 @media (max-width: 720px) { .record-detail-body { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------ assistant markdown */
+.md-table { border-collapse: collapse; margin: 6px 0 10px; font-size: 12px; width: auto; max-width: 100%; display: block; overflow-x: auto; }
+.md-table th, .md-table td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.md-table th { background: var(--panel); font-weight: 700; }

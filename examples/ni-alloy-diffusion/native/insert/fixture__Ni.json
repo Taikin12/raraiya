@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "note": "synthetic fixture for the example; not a calculation",
+  "model": "fixture",
+  "material": "Ni",
+  "at_frac": {"Ni": 1.0},
+  "reference": "1/2 H2(g) -> H_oct",
+  "e_sol": 0.200,
+  "e_sol_sd": 0.010,
+  "n_configs": 6,
+  "e_seg": 0.0,
+  "e_mix": 0.0
+}
