@@ -612,7 +612,7 @@ tests/               pytest, including a TypeScript smoke test
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 545 tests (incl. 21 Playwright UI tests)
+python3 -m pytest tests -q      # 550 tests (incl. 21 Playwright UI tests)
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```

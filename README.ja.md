@@ -519,7 +519,7 @@ tests/               pytest, including a TypeScript smoke test
 ## 開発
 
 ```bash
-python3 -m pytest tests -q      # 545 tests（Playwright による UI テスト 21 件を含む）
+python3 -m pytest tests -q      # 550 tests（Playwright による UI テスト 21 件を含む）
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```
