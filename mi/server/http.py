@@ -238,12 +238,14 @@ class App:
                     "GROUP BY m.name, m.unit ORDER BY c DESC LIMIT 8", (project.name,))
             ]
             for row in db.execute(
-                    "SELECT id, stage, params, collected_at FROM records "
-                    "WHERE project=? ORDER BY collected_at DESC LIMIT 8", (project.name,)):
+                    "SELECT r.id, r.stage, r.params, r.path, r.collected_at, e.started_at AS exec_started "
+                    "FROM records r LEFT JOIN executions e ON e.id = r.exec_id "
+                    "WHERE r.project=? ORDER BY r.collected_at DESC LIMIT 8", (project.name,)):
                 recent.append({
                     "record": row["id"],
                     "stage": row["stage"],
                     "params": json.loads(row["params"] or "{}"),
+                    "when": registry.when(row["path"], row["exec_started"], row["collected_at"]),
                 })
 
         proposals = self.proposals(project_name, root_id)

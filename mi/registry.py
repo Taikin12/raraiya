@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from .record import Record, discover
@@ -131,10 +132,32 @@ def collect(project_root: Path, result_dir: str, db: sqlite3.Connection) -> dict
     return {"records": len(found), "new": len(seen)}
 
 
+def when(path: str | None, exec_started: str | None, collected_at: str | None) -> str:
+    """When this record came into existence.
+
+    The run's start time is the honest answer. Imported records have no
+    execution, so the file's mtime is used (it is the moment the record was
+    written). ``collected_at`` is the last resort: it only says when the index
+    was rebuilt.
+    """
+    if exec_started:
+        return exec_started
+    if path:
+        try:
+            return datetime.fromtimestamp(Path(path).stat().st_mtime).astimezone().isoformat(timespec="seconds")
+        except OSError:
+            pass
+    return collected_at or ""
+
+
 def series(db: sqlite3.Connection, name: str, project: str | None = None,
            method: str | None = None) -> list[dict]:
-    q = """SELECT r.id, r.project, r.stage, r.params, m.value, m.unit, m.sd, m.n, m.method, m.site
-           FROM metrics m JOIN records r ON r.id = m.record_id
+    q = """SELECT r.id, r.project, r.stage, r.params, r.path, r.collected_at,
+                  m.value, m.unit, m.sd, m.n, m.method, m.site,
+                  e.started_at AS exec_started
+           FROM metrics m
+           JOIN records r ON r.id = m.record_id
+           LEFT JOIN executions e ON e.id = r.exec_id
            WHERE m.name = ?"""
     args: list = [name]
     if project:
@@ -158,13 +181,18 @@ def series(db: sqlite3.Connection, name: str, project: str | None = None,
                 "n": row["n"],
                 "method": row["method"],
                 "site": row["site"],
+                "when": when(row["path"], row["exec_started"], row["collected_at"]),
             }
         )
     return out
 
 
 def record_detail(db: sqlite3.Connection, record_id: str) -> dict | None:
-    row = db.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
+    row = db.execute(
+        "SELECT r.*, e.started_at AS exec_started, e.finished_at AS exec_finished "
+        "FROM records r LEFT JOIN executions e ON e.id = r.exec_id WHERE r.id = ?",
+        (record_id,),
+    ).fetchone()
     if row is None:
         return None
     metrics = [
@@ -180,5 +208,8 @@ def record_detail(db: sqlite3.Connection, record_id: str) -> dict | None:
         "env": json.loads(row["env"] or "{}"),
         "exec": row["exec_id"],
         "path": row["path"],
+        "when": when(row["path"], row["exec_started"], row["collected_at"]),
+        "executed_at": row["exec_started"] or "",
+        "finished_at": row["exec_finished"] or "",
         "metrics": metrics,
     }

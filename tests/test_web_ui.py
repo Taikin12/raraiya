@@ -471,3 +471,12 @@ def test_a_remembered_project_that_vanished_falls_back(page, live_server):
     page.wait_for_timeout(500)
     assert page.title().startswith(project_name), page.title()
     assert page.evaluate("() => localStorage.getItem('mi.project')") == project_name
+
+
+def test_records_table_has_a_time_column(page, live_server):
+    base_url, _, _ = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="記録").click()
+    page.wait_for_timeout(500)
+    headers = page.locator("#table thead th").all_inner_texts()
+    assert "日時" in headers, headers

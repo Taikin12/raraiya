@@ -548,3 +548,19 @@ def test_cli_propose_multi_uses_all_objectives(tmp_path, monkeypatch, capsys):
     for prop in data["proposals"]:
         assert prop["predicted"]["score"] > 0
         assert prop["predicted"]["area"] > 0
+
+
+def test_records_carry_a_timestamp(project, tmp_path):
+    """Every row and detail says when the record came into existence.
+
+    Runs use the execution's start time; imported records have no execution, so
+    the file's mtime stands in. Nothing may be blank, because the UI sorts and
+    shows it.
+    """
+    db = registry.connect(tmp_path / "when.sqlite")
+    registry.collect(project.root, project.result_dir, db)
+    rows = registry.series(db, "dG_H", "screening")
+    assert rows
+    assert all(r["when"] for r in rows), [r["record"] for r in rows if not r["when"]]
+    detail = registry.record_detail(db, rows[0]["record"])
+    assert detail["when"]

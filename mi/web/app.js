@@ -535,7 +535,7 @@ function renderRecordDetail(recordId, d) {
       <dl class="record-meta">${paramRows || "<div class='dim'>条件なし</div>"}</dl>
       <div class="record-metrics-wrap"><h4>指標</h4><ul class="record-metrics">${metrics}</ul></div>
     </div>
-    ${envLine ? `<p class="dim small mono">${esc(envLine)}</p>` : ""}`;
+    ${envLine || d.when ? `<p class="dim small mono">${esc([d.when && `追加 ${fmtWhen(d.when)}`, envLine].filter(Boolean).join(" · "))}</p>` : ""}`;
   box.querySelector("#record-detail-close").addEventListener("click", () => { box.hidden = true; });
 }
 
@@ -557,7 +557,8 @@ function renderTable(grouped, unit) {
       <td class="mono" title="${esc(r.record)}">${esc(r.label || r.record)}</td>
       <td>${esc(composition(r.params))}${n}</td>
       <td class="num">${esc(fmt(r.value, unit))}${sd}</td>
-      <td>${esc(r.site || "—")}</td></tr>`;
+      <td>${esc(r.site || "—")}</td>
+      <td class="when">${esc(fmtWhen(r.when))}</td></tr>`;
   }).join("");
   $("#table-cap").textContent = `${rows.length} 件 — ${dir}`;
 }
@@ -1726,6 +1727,14 @@ function renderMarkdown(src) {
   return text;
 }
 
+function fmtWhen(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function fmtRelativeTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -2289,10 +2298,10 @@ async function loadSideRecords() {
       const full = r.record || "";
       const stage = r.stage || full.split("/")[0] || "";
       const rest = full.startsWith(stage + "/") ? full.slice(stage.length + 1) : full;
-      row.title = full;
+      row.title = `${full}${r.when ? ` · ${fmtWhen(r.when)}` : ""}`;
       row.innerHTML =
         `<span class="nm">${esc(rest || stage)}</span>` +
-        `<span class="meta">${esc(stage)}</span>`;
+        `<span class="meta">${esc(r.when ? fmtWhen(r.when) : stage)}</span>`;
       row.addEventListener("click", () => void openRecord(r.record));
       box.appendChild(row);
     }
