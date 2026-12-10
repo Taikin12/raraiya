@@ -108,7 +108,8 @@ class App:
         """Persist the active root so a restart comes back here."""
         try:
             state_mod.save(str(self.spaces.active.path),
-                           [str(r.path) for r in self.spaces.all()])
+                           [str(r.path) for r in self.spaces.all()],
+                           [str(Path(p)) for p in getattr(self, "given_roots", [])])
         except Exception:
             pass    # never let bookkeeping break the request
 
@@ -1862,12 +1863,19 @@ def make_handler(app: App):
     return Handler
 
 
-def restore_last_workspace(app) -> None:
+def restore_last_workspace(app, given: list[str] | None = None) -> None:
     """Make the root remembered from the previous run active, if it still exists.
 
     It is added alongside any ``-w`` roots rather than replacing them, so the
     unit's default stays available if the user wants it back.
+
+    Restoration only applies when the process was started with the same ``-w``
+    roots as the run that saved the state. Otherwise an ad-hoc
+    ``mi serve -w /tmp/x`` would silently open the resident service's workspace.
     """
+    saved = state_mod.load()
+    if [str(Path(p)) for p in (given or [])] != [str(Path(p)) for p in (saved.get("given") or [])]:
+        return
     remembered = state_mod.remembered()
     if remembered is None:
         return
@@ -1891,8 +1899,10 @@ def serve(root: Path | None = None, *, roots: list[Path] | None = None,
         agent = _AgentProxy(agent_command, first)
     app = App(root, roots=roots, workers=workers, allow_write=allow_write,
               token=token, agent=agent)
+    given_roots = [str(Path(p)) for p in (roots or [])]
+    app.given_roots = given_roots
     if restore:
-        restore_last_workspace(app)
+        restore_last_workspace(app, given_roots)
     # Record the root we actually started on, so the file is authoritative even
     # if the user never opens another folder.
     app._remember()

@@ -63,11 +63,11 @@ def test_activating_a_root_remembers_it(tmp_path):
 
 def test_restore_makes_the_remembered_root_active(tmp_path):
     a, b = _project(tmp_path / "a", "a"), _project(tmp_path / "b", "b")
-    state.save(str(b), [str(b)])
+    state.save(str(b), [str(b)], given=[str(a)])
 
     app = App(roots=[a], allow_write=False)
     try:
-        restore_last_workspace(app)
+        restore_last_workspace(app, [str(a)])
         assert app.spaces.active.path == b
         # The -w root is still available, not replaced.
         assert {r.path for r in app.spaces.all()} == {a, b}
@@ -77,10 +77,22 @@ def test_restore_makes_the_remembered_root_active(tmp_path):
 
 def test_restore_does_nothing_when_the_path_is_gone(tmp_path):
     a = _project(tmp_path / "a", "a")
-    state.save(str(tmp_path / "gone"), [])
+    state.save(str(tmp_path / "gone"), [], given=[str(a)])
     app = App(roots=[a], allow_write=False)
     try:
-        restore_last_workspace(app)
+        restore_last_workspace(app, [str(a)])
+        assert app.spaces.active.path == a
+    finally:
+        app.queue.stop()
+
+
+def test_restore_is_skipped_for_a_different_invocation(tmp_path):
+    """`mi serve -w /tmp/x` must not inherit the resident service's workspace."""
+    a, b = _project(tmp_path / "a", "a"), _project(tmp_path / "b", "b")
+    state.save(str(b), [str(b)], given=["/somewhere/else"])
+    app = App(roots=[a], allow_write=False)
+    try:
+        restore_last_workspace(app, [str(a)])
         assert app.spaces.active.path == a
     finally:
         app.queue.stop()

@@ -480,3 +480,26 @@ def test_records_table_has_a_time_column(page, live_server):
     page.wait_for_timeout(500)
     headers = page.locator("#table thead th").all_inner_texts()
     assert "日時" in headers, headers
+
+
+def test_note_preview_renders_markdown(page, live_server):
+    """A note opens as a rendered article, and 編集 brings the source back."""
+    base_url, _, _ = live_server
+    resp = page.request.post(
+        base_url + "/api/notes",
+        data=json.dumps({"title": "MD test", "body": "# 見出し\n\n**強調**\n\n- 項目\n"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.ok, resp.text()
+    page.goto(base_url, wait_until="networkidle")
+    page.locator(".home-nav-btn").filter(has_text="ノート").click()
+    page.wait_for_timeout(700)
+    page.locator("#note-items .note-item").filter(has_text="MD test").first.click()
+    page.wait_for_timeout(600)
+    assert page.locator("#note-preview h1").filter(has_text="見出し").count() == 1
+    assert page.locator("#note-preview strong").filter(has_text="強調").count() == 1
+    assert page.locator("#note-preview li").count() >= 1
+    assert page.locator("#note-body").is_hidden()
+    page.locator("#note-mode-edit").click()
+    page.wait_for_timeout(150)
+    assert page.locator("#note-body").is_visible()

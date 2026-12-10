@@ -874,19 +874,29 @@ async function openNote(id) {
   $("#note-title").value = note.title;
   $("#note-body").value = note.body;
   renderNotePreview(note.rendered);
+  setNoteMode("preview");
+}
+
+function setNoteMode(mode) {
+  const preview = mode !== "edit";
+  $("#note-body").hidden = preview;
+  $("#note-preview").hidden = !preview;
+  $("#note-mode-preview").setAttribute("aria-pressed", String(preview));
+  $("#note-mode-edit").setAttribute("aria-pressed", String(!preview));
+  $("#note-mode-preview").classList.toggle("primary", preview);
+  $("#note-mode-edit").classList.toggle("primary", !preview);
 }
 
 function renderNotePreview(rendered) {
   const box = $("#note-preview");
   if (!rendered) { box.hidden = true; return; }
   box.hidden = false;
-  box.textContent = rendered.body;
+  // The note is Markdown; render it like an article, not as preformatted text.
+  let html = `<article class="note-article">${renderMarkdown(rendered.body || "")}</article>`;
   if (rendered.unresolved && rendered.unresolved.length) {
-    box.textContent += `\n\n未解決の参照: ${rendered.unresolved.join(", ")}`;
-    box.style.color = "var(--color-semantic-error-1)";
-  } else {
-    box.style.color = "";
+    html += `<div class="note-unresolved" role="status">未解決の参照: ${rendered.unresolved.map(esc).join(", ")}</div>`;
   }
+  box.innerHTML = html;
 }
 
 async function saveNote() {
@@ -921,6 +931,7 @@ async function newNote() {
   $("#note-title").value = created.title;
   $("#note-body").value = "";
   $("#note-preview").hidden = true;
+  setNoteMode("edit");
   await loadNotes();
   $("#note-body").focus();
 }
@@ -3061,9 +3072,21 @@ async function boot() {
     else if (t.closest("#cite-btn")) void resolveCite();
   });
 
+  // The note list is delegated: rows are re-rendered on every load, and until
+  // this listener existed clicking a note simply did nothing.
+  $("#note-items").addEventListener("click", (ev) => {
+    const item = ev.target.closest("[data-note]");
+    if (item) void openNote(item.dataset.note).catch((e) => toast(e.message));
+  });
   $("#note-save").addEventListener("click", () => void saveNote().catch((e) => toast(e.message)));
   $("#note-new").addEventListener("click", () => void newNote().catch((e) => toast(e.message)));
-  $("#note-body").addEventListener("input", () => { $("#note-preview").hidden = true; });
+  $("#note-body").addEventListener("input", () => setNoteMode("edit"));
+  $("#note-mode-preview").addEventListener("click", () => {
+    // Re-resolve against the current records, so the preview is not stale.
+    if (noteState.active) void openNote(noteState.active);
+    else setNoteMode("preview");
+  });
+  $("#note-mode-edit").addEventListener("click", () => setNoteMode("edit"));
 
   $("#ws-btn").addEventListener("click", () => void openWorkspaceDialog());
   $("#ws-edit").addEventListener("click", () => { activate(ensureTab("settings", "main", "設定")); });

@@ -165,6 +165,10 @@
         <div class="note-view">
           <div class="note-toolbar">
             <input id="note-title" class="note-title-input" aria-label="ノートのタイトル" placeholder="タイトル" />
+            <div class="seg" role="group" aria-label="表示">
+              <button class="btn" type="button" id="note-mode-preview" aria-pressed="true">プレビュー</button>
+              <button class="btn" type="button" id="note-mode-edit" aria-pressed="false">編集</button>
+            </div>
             <button class="btn primary" type="button" id="note-save">保存</button>
           </div>
           <textarea id="note-body" class="note-body-input" spellcheck="false"

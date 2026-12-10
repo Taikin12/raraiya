@@ -28,14 +28,20 @@ def load() -> dict:
         return {}
 
 
-def save(active: str, roots: list[str]) -> None:
-    """Write atomically; a read-only home must not break the server."""
+def save(active: str, roots: list[str], given: list[str] | None = None) -> None:
+    """Write atomically; a read-only home must not break the server.
+
+    ``given`` records the roots the process was started with (-w). Restoring is
+    only correct for the same service: a one-off `mi serve -w /tmp/x` must not
+    inherit the workspace remembered by the resident unit.
+    """
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         target = path()
         tmp = target.with_suffix(".tmp")
         tmp.write_text(
-            json.dumps({"active": active, "roots": list(roots)}, ensure_ascii=False, indent=1) + "\n"
+            json.dumps({"active": active, "roots": list(roots),
+                        "given": list(given or [])}, ensure_ascii=False, indent=1) + "\n"
         )
         os.replace(tmp, target)
     except OSError:
