@@ -415,6 +415,8 @@ origin, so `fetch("api/...")` needs no CORS.
   "record": "screen/model-a/NiFe25_111/H",
   "params": {"model": "model-a", "surface": "NiFe25_111", "at_frac": {"Ni": 0.75, "Fe": 0.25}},
   "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "model-a"}],
+  "artifacts": [{"name": "NiFe25_111__H.json", "path": "native/screen/NiFe25_111__H.json",
+                 "sha256": "…", "bytes": 1843}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
   "env": {"host": "gpu-box", "git": "d3f387d"}
 }
@@ -422,6 +424,11 @@ origin, so `fetch("api/...")` needs no CORS.
 
 Records are the source of truth. `runs/**/result.json` is meant to be committed;
 `.mi/index.sqlite` is a cache you can delete and rebuild with `mi collect`.
+
+`artifacts` name the files a record came from, by project-relative path and
+sha256 — never an absolute path, so the project can move or live on a mounted
+volume. `mi verify` reports an artifact that is missing or no longer matches its
+hash; an empty list is fine (older records have none).
 
 ## Execution vs record
 

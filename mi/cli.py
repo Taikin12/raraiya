@@ -948,11 +948,16 @@ def cmd_verify(args) -> int:
     plugin = load_plugin(args.plugin or project.plugin)
     found = discover(project.root, project.result_dir)
     errors, warnings = [], []
+    from . import artifacts as artifacts_mod
     for path, record in found:
         try:
             warnings.extend(plugin.validate(record))
         except RecordError as exc:
             errors.append({"path": str(path), "error": str(exc)})
+        for art in record.artifacts:
+            problem = artifacts_mod.verify(project.root, art)
+            if problem:
+                warnings.append(f"{record.record}: {problem}")
     by_metric: dict[str, list[dict]] = {}
     db = None
     try:

@@ -351,12 +351,18 @@ ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --por
   "record": "screen/model-a/NiFe25_111/H",
   "params": {"model": "model-a", "surface": "NiFe25_111", "at_frac": {"Ni": 0.75, "Fe": 0.25}},
   "metrics": [{"name": "dG_H", "value": -0.462, "unit": "eV", "method": "model-a"}],
+  "artifacts": [{"name": "NiFe25_111__H.json", "path": "native/screen/NiFe25_111__H.json",
+                 "sha256": "…", "bytes": 1843}],
   "exec": "20261126T152030-screen-a1b2c3d4e5",
   "env": {"host": "gpu-box", "git": "d3f387d"}
 }
 ```
 
 レコードが真実の情報源である。`runs/**/result.json` はコミットすることを想定している。`.mi/index.sqlite` は `mi collect` で削除・再構築可能なキャッシュである。
+
+`artifacts` は、そのレコードが元にしたファイルを**プロジェクト相対パスと sha256** で指す。
+絶対パスは入れない（プロジェクトを移しても、外部ストレージに置いても壊れないため）。
+`mi verify` は欠落・内容変更を報告する。空リストは有効（古いレコードには無い）。
 
 ## 実行とレコード
 

@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .record import Metric, Record, write_record
+from . import artifacts as artifacts_mod
 
 #: The unit conversions worth having. Extend as projects need them; a conversion
 #: that is not here is reported as unsupported rather than guessed.
@@ -343,6 +344,9 @@ def write_curated(project_root: Path, rows: list[CuratedRow], report: Report,
     The report is written even when it is empty: "we looked and found nothing
     wrong" is information, and its absence is ambiguous.
     """
+    # Each record points back at the CSV it came from, by relative path and
+    # hash, so "where did this number come from" survives a move.
+    source = artifacts_mod.describe(Path(report.source), project_root)
     records = []
     for row in rows:
         records.append(Record(
@@ -353,6 +357,7 @@ def write_curated(project_root: Path, rows: list[CuratedRow], report: Report,
             stage=stage,
             params={"label": row.label, **row.params},
             metrics=[Metric(m["name"], m["value"], m.get("unit", "")) for m in row.metrics],
+            artifacts=[source] if source else [],
             exec_id="curate",
             env={"host": "curate"},
         ))

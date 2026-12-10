@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from ..plugin import ExecContext, Plugin
+from .. import artifacts as artifacts_mod
 from ..record import Metric, Record
 
 
@@ -27,13 +28,16 @@ class GenericPlugin(Plugin):
             metrics = self._metrics(data)
             if not metrics:
                 continue
+            artifact = artifacts_mod.describe(path, ctx.project_root)
             records.append(
                 Record(
                     project=ctx.project,
                     record=f"{ctx.stage}/{path.stem}",
                     stage=ctx.stage,
-                    params={"source": str(path)},
+                    # Relative, not absolute: the record must survive a move.
+                    params={"source": artifact["path"] if artifact else path.name},
                     metrics=metrics,
+                    artifacts=[artifact] if artifact else [],
                     env=dict(ctx.env),
                     exec_id=ctx.exec_id,
                 )
