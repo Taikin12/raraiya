@@ -33,6 +33,7 @@
       <button type="button" role="tab" data-side="records" aria-selected="false">記録</button>
       <button type="button" role="tab" data-side="notes" aria-selected="false">ノート</button>
       <button type="button" role="tab" data-side="files" aria-selected="false">ファイル</button>
+      <button type="button" role="tab" data-side="structure" aria-selected="false">3D</button>
     </nav>
     <div class="side-body">
       <div id="side-todo" class="side-list" role="tabpanel" aria-label="やること一覧">
@@ -47,6 +48,9 @@
       <div id="side-notes" class="side-list" role="tabpanel" aria-label="ノート一覧" hidden></div>
       <div id="side-files" class="side-list" role="tabpanel" aria-label="ファイルツリー" hidden>
         <div class="tree" id="tree" role="tree" aria-label="ファイルツリー"></div>
+      </div>
+      <div id="side-structure" class="side-list" role="tabpanel" aria-label="3D構造一覧" hidden>
+        <div id="structure-list" class="structure-list"></div>
       </div>
     </div>
     <div class="side-foot">
@@ -431,6 +435,21 @@
         </form>
       </div>
     </div>
+    <div class="pane viewer-pane" id="pane-viewer" hidden>
+      <div class="viewer-toolbar">
+        <label class="field"><span>表示</span>
+          <select id="viewer-style">
+            <option value="stick">スティック</option>
+            <option value="ballstick">ボール＆スティック</option>
+            <option value="sphere">球</option>
+            <option value="line">ライン</option>
+          </select>
+        </label>
+        <button class="btn" type="button" id="viewer-reset">リセット</button>
+        <span class="dim small" id="viewer-label"></span>
+      </div>
+      <div id="viewer-3d" class="viewer-3d" role="img" aria-label="3D分子構造"></div>
+    </div>
   </main>
 
   <div class="scrim" id="scrim" hidden></div>
@@ -468,6 +487,7 @@
 </dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="vendor/3dmol/3Dmol-min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

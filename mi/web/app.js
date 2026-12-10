@@ -23,6 +23,7 @@ const state = {
   monitoring: { events: [], unseen: 0 },
   jobsDetailId: null,
   jobsPollTimer: null,
+  viewer3d: null,
   side: "todo",        // current sidebar tab
   assistant: {
     connected: false,
@@ -147,10 +148,25 @@ const fmtBytes = (n) => {
 
 async function loadProject(name) {
   state.project = name || "";
-  const status = await api(`${API}/status`);
+  let status;
+  try {
+    status = await api(`${API}/status`);
+  } catch (err) {
+    // A remembered project can disappear (renamed, removed from the workspace).
+    // Fall back to the workspace default instead of failing to boot.
+    if (state.project) {
+      state.project = "";
+      status = await api(`${API}/status`);
+    } else {
+      throw err;
+    }
+  }
   state.status = status;
   state.members = status.members || [];
   state.project = status.project;
+  // Remember the project, so a reload comes back to the one you were looking at
+  // (the workspace root itself is remembered by the server).
+  if (status.project) localStorage.setItem("mi.project", status.project);
   state.root = status.workspaces?.active || state.root;
   $("#ws-name").textContent = status.workspace || "";
   $("#ws-name").title = status.root || "";
@@ -175,6 +191,7 @@ async function loadProject(name) {
   el.dataset.known = String((actor.name || "unknown") !== "unknown");
   el.title = `操作している人: ${actor.name || "unknown"}（${actor.source || "?"}）`;
   document.title = `${status.project} — Raraiya`;
+  if (state.side === "structure") void loadStructures();
 }
 
 /* ---------------------------------------------------------------- tree */
@@ -247,7 +264,7 @@ function activate(id) {
   state.active = id;
   if (!id || !id.startsWith("jobs:")) stopJobPoll();
   renderTabs();
-  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring", "assistant"]) {
+  for (const name of ["home", "editor", "records", "proposals", "notes", "jobs", "run", "settings", "monitoring", "assistant", "viewer"]) {
     $(`#pane-${name}`).hidden = !id.startsWith(name + ":");
   }
   if (id.startsWith("editor:")) {
@@ -267,6 +284,10 @@ function activate(id) {
   if (id.startsWith("run:")) void loadRun();
   if (id.startsWith("settings:")) void loadSettings();
   if (id.startsWith("assistant:")) void loadAssistant();
+  if (id.startsWith("viewer:")) {
+    const tab = state.tabs.find((t) => tabId(t) === id);
+    if (tab) void showStructure(tab.id, tab.title);
+  }
   if (id.startsWith("monitoring:")) {
     state.monitoring.unseen = 0;
     renderTabs();
@@ -2141,7 +2162,7 @@ function setSideTab(name) {
   document.querySelectorAll(".side-switch button").forEach((b) => {
     b.setAttribute("aria-selected", String(b.dataset.side === name));
   });
-  for (const key of ["todo", "sessions", "proposals", "records", "notes", "files"]) {
+  for (const key of ["todo", "sessions", "proposals", "records", "notes", "files", "structure"]) {
     const el = $(`#side-${key}`);
     if (el) el.hidden = key !== name;
   }
@@ -2150,6 +2171,7 @@ function setSideTab(name) {
   else if (name === "proposals") void loadSideProposals();
   else if (name === "records") void loadSideRecords();
   else if (name === "notes") void loadSideNotes();
+  else if (name === "structure") void loadStructures();
 }
 
 async function loadSideSessions() {
@@ -2794,6 +2816,117 @@ async function initEvents() {
   } catch { /* SSE is an enhancement */ }
 }
 
+/* ---------------------------------------------------------------- 3D viewer */
+
+async function loadStructures() {
+  const box = $("#structure-list");
+  if (!box) return;
+  if (!state.project) {
+    box.innerHTML = `<div class="side-empty">プロジェクトを選択してください</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="side-empty">読み込み中…</div>`;
+  let count = 0;
+  const addGroup = (label) => {
+    if (!label) return;
+    const heading = document.createElement("div");
+    heading.className = "structure-group";
+    heading.textContent = label;
+    box.appendChild(heading);
+  };
+  const addItem = (path, label, meta) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "structure-item";
+    btn.dataset.structure = path;
+    btn.dataset.title = label;
+    btn.innerHTML = `<span>${esc(label)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ""}`;
+    box.appendChild(btn);
+    count += 1;
+  };
+  try {
+    let manifest = null;
+    try {
+      const file = await api(`${API}/file?path=${encodeURIComponent("web/manifest.json")}`);
+      const raw = file && typeof file.text === "string" ? file.text : null;
+      manifest = raw ? JSON.parse(raw) : file;
+    } catch { manifest = null; }
+
+    box.innerHTML = "";
+    if (manifest && Array.isArray(manifest.groups)) {
+      for (const group of manifest.groups) {
+        const entries = Array.isArray(group.entries) ? group.entries : [];
+        addGroup(group.label || group.name || group.title || "");
+        for (const entry of entries) {
+          if (!entry || !entry.url) continue;
+          const label = entry.label || entry.id || entry.url;
+          const metaParts = [];
+          if (entry.charge != null) metaParts.push(`電荷 ${entry.charge}`);
+          if (entry.coordination != null) metaParts.push(`配位 ${entry.coordination}`);
+          addItem(`web/${entry.url}`, label, metaParts.join(" · "));
+        }
+      }
+    } else {
+      const tree = await api(`${API}/tree?path=${encodeURIComponent("web/structures")}`);
+      const files = (tree.entries || []).filter((e) =>
+        e.kind !== "dir" && /\.xyz$/i.test(e.name || e.path || ""));
+      addGroup("web/structures");
+      for (const entry of files) {
+        const label = (entry.name || entry.path || "").replace(/\.xyz$/i, "");
+        addItem(entry.path, label, "");
+      }
+    }
+    if (!count) {
+      box.innerHTML = `<div class="side-empty">構造ファイルが見つかりません（web/manifest.json または web/structures/*.xyz）</div>`;
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="side-empty">構造を読み込めません: ${esc(err.message)}</div>`;
+  }
+}
+
+function viewerSpec(kind) {
+  if (kind === "ballstick") return { stick: { radius: 0.12 }, sphere: { scale: 0.25 } };
+  if (kind === "sphere") return { sphere: { scale: 0.35 } };
+  if (kind === "line") return { line: { linewidth: 2 } };
+  return { stick: { radius: 0.15 } };
+}
+
+async function showStructure(path, title) {
+  const host = $("#viewer-3d");
+  if (!host) return;
+  const label = $("#viewer-label");
+  if (label) label.textContent = title || path || "";
+  if (!window.$3Dmol) {
+    host.innerHTML = `<div class="empty-hint">3Dmol が読み込まれていません。</div>`;
+    return;
+  }
+  try {
+    const file = await api(`${API}/file?path=${encodeURIComponent(path)}`);
+    const text = file && typeof file.text === "string" ? file.text : "";
+    if (!state.viewer3d) {
+      host.innerHTML = "";
+      state.viewer3d = window.$3Dmol.createViewer(host, { backgroundColor: "white" });
+    }
+    const viewer = state.viewer3d;
+    viewer.clear();
+    viewer.addModel(text, "xyz");
+    const select = $("#viewer-style");
+    viewer.setStyle({}, viewerSpec(select ? select.value : "stick"));
+    viewer.zoomTo();
+    viewer.render();
+    requestAnimationFrame(() => { viewer.resize(); viewer.render(); });
+  } catch (err) {
+    host.innerHTML = `<div class="empty-hint">構造を表示できません: ${esc(err.message)}</div>`;
+  }
+}
+
+function applyViewerStyle() {
+  if (!state.viewer3d) return;
+  const select = $("#viewer-style");
+  state.viewer3d.setStyle({}, viewerSpec(select ? select.value : "stick"));
+  state.viewer3d.render();
+}
+
 async function boot() {
   $("#project").onchange = async () => {
     await loadProject($("#project").value);
@@ -2987,13 +3120,27 @@ async function boot() {
   });
 
   /* Sidebar switch */
+  $("#structure-list").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-structure]");
+    if (!b) return;
+    activate(ensureTab("viewer", b.dataset.structure, b.dataset.title || b.dataset.structure));
+  });
+  const viewerStyle = $("#viewer-style");
+  if (viewerStyle) viewerStyle.addEventListener("change", () => applyViewerStyle());
+  const viewerReset = $("#viewer-reset");
+  if (viewerReset) viewerReset.addEventListener("click", () => {
+    if (!state.viewer3d) return;
+    state.viewer3d.zoomTo();
+    state.viewer3d.render();
+    state.viewer3d.resize();
+  });
   document.querySelectorAll(".side-switch button").forEach((btn) => {
     btn.addEventListener("click", () => setSideTab(btn.dataset.side));
   });
   $("#plan-draft-btn").addEventListener("click", () => void makePlanDraft());
   try {
     const saved = localStorage.getItem("mi.side");
-    if (saved && ["todo", "sessions", "proposals", "records", "notes", "files"].includes(saved)) {
+    if (saved && ["todo", "sessions", "proposals", "records", "notes", "files", "structure"].includes(saved)) {
       setSideTab(saved);
     } else {
       setSideTab("todo");
@@ -3088,7 +3235,9 @@ async function boot() {
   void refreshAssistantState();
   void loadSideSessions();
   try {
-    await loadProject("");
+    // Come back to the project you were looking at; the root itself is
+    // remembered by the server.
+    await loadProject(localStorage.getItem("mi.project") || "");
     await loadTree();
     initTabsNav();
     await initEvents();

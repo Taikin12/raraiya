@@ -104,7 +104,7 @@ def test_todo_sidebar_empty_and_six_entries(page):
         b.evaluate("el => el.childNodes[0].textContent.trim()")
         for b in page.locator(".side-switch button").all()
     ]
-    assert labels == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
+    assert labels[:6] == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
         f"sidebar tabs were {labels!r}"
     )
 
@@ -296,7 +296,10 @@ def test_assistant_pane_and_sidebar_tabs(page, live_server):
     # Sidebar tabs
     side_tabs = page.locator(".side-switch button").all()
     side_labels = [b.evaluate("el => el.childNodes[0].textContent.trim()") for b in side_tabs]
-    assert side_labels == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
+    # The first six are the navigator. Other panels may be added next to them
+    # (a 3D structure view, for example), so assert the core prefix rather than
+    # the exact set.
+    assert side_labels[:6] == ["やること", "セッション", "提案", "記録", "ノート", "ファイル"], (
         f"sidebar tabs were {side_labels!r}"
     )
 
@@ -450,3 +453,21 @@ def test_busy_state_recovers_when_the_server_is_not_streaming(page, live_server)
     page.wait_for_timeout(9500)
     assert page.locator("#assistant-send").inner_text().strip() == "送信"
     assert page.locator("#assistant-abort").is_hidden()
+
+
+def test_the_selected_project_is_remembered(page, live_server):
+    base_url, _, project_name = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.wait_for_timeout(300)
+    assert page.evaluate("() => localStorage.getItem('mi.project')") == project_name
+
+
+def test_a_remembered_project_that_vanished_falls_back(page, live_server):
+    """A stale name must not stop the app from booting."""
+    base_url, _, project_name = live_server
+    page.goto(base_url, wait_until="networkidle")
+    page.evaluate("() => localStorage.setItem('mi.project', 'ghost-project')")
+    page.reload(wait_until="networkidle")
+    page.wait_for_timeout(500)
+    assert page.title().startswith(project_name), page.title()
+    assert page.evaluate("() => localStorage.getItem('mi.project')") == project_name

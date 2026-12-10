@@ -27,7 +27,7 @@ Homepage = "https://github.com/Taikin12/raraiya"
 include = ["mi*"]
 
 [tool.setuptools.package-data]
-mi = ["web/*", "web/vendor/dads/*"]
+mi = ["web/*", "web/vendor/dads/*", "web/vendor/3dmol/*"]
 # mi.server is a package (directory) so it is included by find; nothing extra.
 
 [tool.pytest.ini_options]
