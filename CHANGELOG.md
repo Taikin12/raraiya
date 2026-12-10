@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.10.0] - The assistant becomes a workspace, and plans become runs
+
+This release is mostly about the loop around the records: who writes them, how
+you find them, how a plan turns into one.
+
+**The agent is configurable from inside the tool.** A model/provider can be set
+from `mi agent` or the settings screen, including an arbitrary OpenAI/Anthropic/
+Google-compatible URL; keys are stored per provider (0600) and passed through the
+environment, never written into `models.json`. `mi agent models` asks the
+endpoint what it serves, so a model can be chosen instead of remembered.
+
+**The assistant is a pane, not a strip.** Sessions, model switching, tokens/cost,
+Markdown (including pipe tables), tool cards with arguments and results,
+approvals, and an explicit "output limit reached" notice when the model stops
+because of `length`. A lost terminal event no longer leaves 実行中… forever: the
+client asks the server and recovers.
+
+**The sidebar navigates the project, not the filesystem.** やること (pending
+proposals, failed jobs, curate drops), セッション, 提案, 記録, ノート, ファイル,
+and a 3D structure viewer. The last workspace and project are remembered across
+restarts and reloads.
+
+**Planning is material, not invention.** `mi brief` assembles metric ranges,
+factor coverage (including factors that never varied), replicates, budget and
+heavy stages; the `mi-planning` skill turns that into a plan; the result can be
+saved as a note through `mi_note`. `run_spec` lets an approved proposal become a
+real job through the normal submission path, so approvals and provenance are not
+bypassed.
+
+**Records say when they appeared**, from the execution's start time, the file's
+mtime for imports, or `collected_at` as a last resort.
+
+**Storage.** `result_dir`/`native_dir` may live on a mounted volume;
+`require_mount` refuses to run when the mount is missing instead of filling the
+root disk, and `mi storage` reports what is there.
+
+**Search.** Mixed spaces (log concentrations, ratios, one-hot, integers) with a
+constraint hook, constrained EI when feasibility labels exist, and
+`mi propose --objectives a,b,c` for a Pareto front instead of one weighted sum.
+`optimize.objective()` now honours `better = "max"` (it was minimising it).
+
+## [0.9.3] - `mi workspace init` exists now, and the docs stopped lying
+
+`mi workspace` with no workspace file printed "create one with: mi workspace init
+--name materials --members alpha beta", and there was no such command. Added
+`init` / `add` / `remove`; `init` discovers members from the mi.toml files
+already present, refuses to clobber without `--force`, and exits 2 without
+`--name`. The pre-existing `mi workspace <dir>` form still lists.
+
+README: the Web UI section claimed read-only-by-design and that running and
+approving stay in the CLI, which stopped being true two releases ago. It now
+documents what `--allow-write` unlocks, the two rules that still hold (a heavy
+stage needs the same fingerprinted approval as `mi approve`; the agent writes
+proposals, never metrics), and the systemd unit as deployed.
+
+362 tests.
 ## [0.9.2] - Close the last CLI-only capabilities
 
 Three write actions had no server path, so the UI could not reach them:
@@ -29,21 +85,6 @@ disables while its request is in flight.
 
 355 tests, six consecutive clean runs.
 
-## [0.9.3] - `mi workspace init` exists now, and the docs stopped lying
-
-`mi workspace` with no workspace file printed "create one with: mi workspace init
---name materials --members alpha beta", and there was no such command. Added
-`init` / `add` / `remove`; `init` discovers members from the mi.toml files
-already present, refuses to clobber without `--force`, and exits 2 without
-`--name`. The pre-existing `mi workspace <dir>` form still lists.
-
-README: the Web UI section claimed read-only-by-design and that running and
-approving stay in the CLI, which stopped being true two releases ago. It now
-documents what `--allow-write` unlocks, the two rules that still hold (a heavy
-stage needs the same fingerprinted approval as `mi approve`; the agent writes
-proposals, never metrics), and the systemd unit as deployed.
-
-362 tests.
 ## [0.9.1] - Recovery after a restart
 
 A job started with `start_new_session` survives the daemon, but the daemon did not

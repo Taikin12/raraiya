@@ -321,6 +321,15 @@ $ mi serve --allow-write    # also plan, run, approve, ingest, curate
 
 `--allow-write` なしでは、サーバはレコード・プロット・提案・イベントログを配信し、POST はすべて拒否する。有効にすると、ブラウザは CLI と同じ操作を行える。監査証跡は何も変わらない。サーバは同じ関数を呼び、同じ承認とレコードを書き込むためである。二つのルールは残る。重いステージは人間の承認を必要とする（実行ペインにボタンがあり、承認は `mi approve` と同じ指紋付きファイルである）。エージェントは提案を書けるが、指標は書けない。
 
+サイドバーはファイルツリーではなくナビゲータである。**やること**（承認待ちの提案・
+失敗したジョブ・取り込みの除外、直近30日の活動）、**セッション**、**提案**、
+**記録**、**ノート**、**ファイル**、**3D**（構造ビューア）。ワークスペースと選択中の
+プロジェクトは再起動・再読み込みをまたいで記憶される。
+
+**アシスタント** ペインでエージェントを動かす。セッション、モデル切替、
+トークン/コスト、Markdown（表を含む）とツールカード、承認、出力上限で切れた
+ときの明示的な通知。
+
 実行ペインは、実行せずに計画する（ドライラン：ステージ、ターゲット、推定分数、許可/拒否とその理由）。投入、CSV の取り込み、レコードの検証、索引の再構築、プロジェクトの作成、出典の解決を行う。監視ペインは、watchdog の異常、エージェントの診断、再起動後の復帰を表示する。
 
 ### サービスとして起動する
@@ -359,8 +368,10 @@ ExecStart=%h/mi-harness/.venv/bin/mi serve -w %h/mi-test --host 192.0.2.10 --por
 
 - `split(ctx)` — ネイティブ出力 → レコード
 - `validate(record)` — 物理的にあり得ない値を、理由とともに拒否
+- `run_spec(params)` — 提案のパラメータをステージ実行に対応づける（無ければ `None`）
 
-そして、指標ごとに「どちらがよいか」の方向を宣言する。[`examples/screening`](examples/screening) と [`prompts/new-project.md`](prompts/new-project.md) を参照。
+そして、指標ごとに「どちらがよいか」の方向を宣言する。CSV の列名は `aliases` /
+`descriptive`、物理範囲は `bounds` としてプラグイン側に置ける。[`examples/screening`](examples/screening) と [`prompts/new-project.md`](prompts/new-project.md) を参照。
 
 この分割こそが、同じコードをプロジェクト間で使えるようにしているものである。コアは編集せず、マニフェストと（場合によっては）プラグインだけを変える。
 
@@ -466,6 +477,9 @@ mi run dft --items 4
 | `mi nodes [--add N] [--remove N]` | 計算ノードの表示・追加・削除 |
 | `mi methods` | レコードに存在するモデル / 手法の一覧 |
 | `mi note [--new TITLE]` | ノートの表示・作成・レンダリング |
+| `mi brief [--json]` | 計画の材料：範囲・因子の被覆・予算 |
+| `mi storage` | データの置き場所と、マウントされているか |
+| `mi proposals --run ID` | 承認済みの提案を実行に回す |
 
 どのコマンドも `--json` で機械可読な出力を受け取り、`-C` でプロジェクトルートを指定できる。
 
@@ -499,7 +513,7 @@ tests/               pytest, including a TypeScript smoke test
 ## 開発
 
 ```bash
-python3 -m pytest tests -q      # 367 tests（Playwright による UI スモーク 5 件を含む）
+python3 -m pytest tests -q      # 545 tests（Playwright による UI テスト 21 件を含む）
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```

@@ -1,6 +1,6 @@
 {
   "name": "raraiya",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "Raraiya: a harness for computational research with declared stages, provenance, and a record contract that agents cannot fake.",
   "license": "MIT",
   "type": "module",

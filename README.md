@@ -378,6 +378,16 @@ a heavy stage needs a hmodel-an approval (the 実行 pane has the button, and th
 approval is the same fingerprinted file `mi approve` writes), and the agent can
 write proposals but never a metric.
 
+The sidebar is a navigator, not a file tree: **やること** (pending proposals,
+failed jobs, curate drops, plus a 30-day activity strip), **セッション**,
+**提案**, **記録**, **ノート**, **ファイル**, and a **3D** structure viewer.
+The workspace and the selected project are remembered across restarts and
+reloads.
+
+The **アシスタント** pane runs the agent: sessions, model switching, token/cost,
+Markdown answers with tool cards, approvals, and an explicit notice when the
+model stops because it hit its output limit.
+
 The 実行 pane plans without executing (a dry run: stage, target, estimated
 minutes, allowed/denied and why), submits, ingests a CSV, verifies records,
 rebuilds the index, creates a project and resolves citations. The 監視 pane shows
@@ -426,8 +436,11 @@ The harness knows nothing about adsorption energies. A plugin does two things:
 
 - `split(ctx)` — native output → records
 - `validate(record)` — reject physically impossible values, with a reason
+- `run_spec(params)` — map a proposal's parameters onto a stage run, or `None`
 
-and declares which direction is "better" per metric. See
+and declares which direction is "better" per metric. A plugin may also supply
+`aliases`/`descriptive` (CSV column names) and `bounds` (physical ranges) instead
+of putting that vocabulary in the harness. See
 [`examples/screening`](examples/screening) and [`prompts/new-project.md`](prompts/new-project.md).
 
 This split is what makes the same code usable across projects: the core never
@@ -555,6 +568,9 @@ as prose, versioned with the code.
 | `mi nodes [--add N] [--remove N]` | show / add / remove compute nodes |
 | `mi methods` | list the models/methods present in the records |
 | `mi note [--new TITLE]` | list, create, or render a lab note |
+| `mi brief [--json]` | the material for planning: ranges, factor coverage, budget |
+| `mi storage` | where the data lives, and whether it is mounted |
+| `mi proposals --run ID` | turn an approved proposal into a run |
 
 All commands accept `--json` for machine-readable output and `-C` to point at a
 project root.
@@ -589,7 +605,7 @@ tests/               pytest, including a TypeScript smoke test
 ## Development
 
 ```bash
-python3 -m pytest tests -q      # 367 tests (incl. 5 Playwright UI smoke tests)
+python3 -m pytest tests -q      # 545 tests (incl. 21 Playwright UI tests)
 npm install                     # for the extension smoke test + tsc
 npx tsc --noEmit                # typecheck the extension
 ```
